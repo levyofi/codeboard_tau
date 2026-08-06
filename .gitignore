@@ -1,0 +1,8 @@
+node_modules/
+.tmp/
+.idea/
+.DS_Store
+*.log
+npm-debug.log*
+.nyc_output/
+coverage/
