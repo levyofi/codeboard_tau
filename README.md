@@ -1,5 +1,7 @@
 # Codeboard Tau
 
+**Note on Origins:** Codeboard Tau is a fork and modernization of the original [Codeboard.io](https://github.com/codeboardio) project, which was an excellent open-source web-based IDE that is now approaching retirement. This repository rescues and upgrades that system so it can continue to be self-hosted in modern environments.
+
 Codeboard Tau is a fully containerized, modernized version of the legacy Codeboard IDE system. It relies heavily on Docker to isolate services and safely run execution sandboxes for user-submitted code.
 
 ## System Architecture
@@ -62,3 +64,16 @@ You can register a new user account directly on the homepage and start creating 
 ## Development Notes
 * **Container Bind Mounts:** The `docker-compose.yml` is configured to map `/tmp/projects` across both the host and the `mantra` container. This ensures that when Mantra creates an execution sandbox on the host's Docker socket, the sandbox can successfully locate the user's code files on disk.
 * **Database Persistence:** The `docker-compose.yml` mounts local volumes for both `mysql_data` and `mongo_data` so your projects and accounts survive container restarts.
+
+---
+
+## What We Changed to Make it Work
+The original Codeboard system was built around 2015-2016 for older versions of Node.js, Boot2Docker, and legacy MongoDB. To bring this system back to life in a modern context, the following deep modifications were made:
+
+1. **Dockerized Microservices:** Created custom `Dockerfile`s for `codeboard`, `mantra`, and `kali` to freeze them onto `node:6`, ensuring legacy dependencies run flawlessly without host machine version conflicts.
+2. **Docker Socket Proxying (Socat):** The `mantra` and `kali` execution services were hardcoded to reach out to Boot2Docker via raw TCP (like `192.168.x.x`). We injected a lightweight `socat` proxy into their containers to translate those hardcoded TCP calls seamlessly to the host's `/var/run/docker.sock`, allowing sandboxes to be spawned securely using modern Docker Engine.
+3. **Volume Path Alignment:** Fixed a critical bug where sandboxes would boot up empty. Docker-out-of-Docker execution meant the sandboxes mounted volumes from the host's perspective, not Mantra's. We added shared `/tmp/projects` mounts via `docker-compose.yml` and environment variables (`MANTRA_PATH` and `KALI_PATH`) so paths align perfectly across all layers.
+4. **WebSocket Stream Decoding:** Modern Docker Engine APIs stream execution outputs as binary `Blob` frames instead of plain text. The legacy Angular frontend was failing with `[object Blob]`. We patched `websocketSrv.js` to intercept Blob traffic and decode it dynamically using a `FileReader`.
+5. **Dependency Pinning:** Pinned notoriously breaking nested packages like `busboy` and `tough-cookie` to ES5-compatible versions to prevent Node 6 startup crashes and syntax errors.
+6. **Relaxed Filename Restrictions:** Updated the Angular form validations in `ideNodeActionCtrl.js` to allow creating files without extensions (e.g., `Makefile`, `Dockerfile`, or scripts). 
+7. **Database Upgrades:** Updated `docker-compose.yml` to use `mongo:3.2` and modern MySQL images with strict configuration flags to appease legacy ORMs.
