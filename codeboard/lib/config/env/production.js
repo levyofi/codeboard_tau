@@ -16,7 +16,7 @@ module.exports = {
 
   codeboard: {
     // because we use https in production, we also need to use wss
-    wsHostname: 'wss://codeboard.io'
+    wsHostname: process.env.CODEBOARD_WS_HOSTNAME || process.env.WS_HOSTNAME || 'wss://codeboard.lifetau.cc'
   },
 
   mantra : {

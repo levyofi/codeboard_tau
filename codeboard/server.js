@@ -29,40 +29,65 @@ var app = express();
 
 
 
-if (env == 'development') {
-  app.use(require('connect-livereload')());
+// Enable HTTP compression (gzip/deflate) for all responses
+app.use(compression());
 
-  // Disable caching of scripts for easier testing
-  app.use(function noCache(req, res, next) {
-    if (req.url.indexOf('/scripts/') === 0) {
-      res.header('Cache-Control', 'no-cache, no-store, must-revalidate');
-      res.header('Pragma', 'no-cache');
-      res.header('Expires', 0);
+// Allow iframe embedding across LMS domains and ensure cross-site cookies work for LTI
+app.use(function(req, res, next) {
+  res.removeHeader('X-Frame-Options');
+  res.setHeader('Content-Security-Policy', "frame-ancestors *");
+
+  var originalSetHeader = res.setHeader;
+  res.setHeader = function(key, val) {
+    if (key && key.toLowerCase() === 'set-cookie') {
+      if (Array.isArray(val)) {
+        val = val.map(function(c) {
+          if (c.indexOf('SameSite') === -1) {
+            c += '; SameSite=None; Secure';
+          }
+          return c;
+        });
+      } else if (typeof val === 'string' && val.indexOf('SameSite') === -1) {
+        val += '; SameSite=None; Secure';
+      }
     }
-    next();
-  });
+    return originalSetHeader.call(res, key, val);
+  };
+
+  next();
+});
+
+if (env == 'development') {
+  // Only inject livereload if explicitly requested in local development (avoid blocking remote/tunnel connections on unreachable port 35729)
+  if (process.env.ENABLE_LIVERELOAD === 'true') {
+    app.use(require('connect-livereload')());
+  }
+
+  // Cache vendor dependencies for 7 days (vendor files do not change)
+  app.use('/bower_components', express.static(path.join(config.root, 'app/bower_components'), {
+    maxAge: '7d'
+  }));
 
   app.use(express.static(path.join(config.root, '.tmp')));
-  app.use(express.static(path.join(config.root, 'app')));
-  //app.use(express.static(path.join(config.root, ''));
-
+  app.use(express.static(path.join(config.root, 'app'), {
+    maxAge: '1h'
+  }));
 
   app.set('views', config.root + '/app/views');
 }
 
 if(env == 'production') {
-
-  var compression = require('compression');
-
-  app.use(compression());
-  app.use(express.static(path.join(config.root, 'public')));
+  app.use(express.static(path.join(config.root, 'public'), {
+    maxAge: '7d'
+  }));
   app.set('views', config.root + '/views');
 }
 
 
 
 app.use(busboy());
-app.use(bodyParser({limit: '10mb'}));
+app.use(bodyParser.json({limit: '50mb'}));
+app.use(bodyParser.urlencoded({limit: '50mb', extended: true}));
 app.use(expressValidator());
 
 
@@ -110,9 +135,11 @@ var wsLoadBalancer = httpProxy.createProxyServer({target: 'ws://' + config.mantr
 server.on('upgrade', function(req, socket, head) {
 
   var urlObject = url.parse(req.url, true);
-  var mantraNode = urlObject.query.mantra;
+  var mantraNode = urlObject.query ? urlObject.query.mantra : undefined;
 
-  req.headers['cookie'] = 'CoboMantraId=' + mantraNode;
+  if (mantraNode) {
+    req.headers['cookie'] = 'CoboMantraId=' + mantraNode;
+  }
 
   wsLoadBalancer.ws(req, socket, head);
 });

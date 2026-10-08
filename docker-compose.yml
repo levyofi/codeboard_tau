@@ -1,8 +1,7 @@
-version: '3.7'
-
 services:
   mysql:
     image: mysql:5.7
+    restart: unless-stopped
     environment:
       MYSQL_ROOT_PASSWORD: codeboard_root
       MYSQL_DATABASE: codeboard
@@ -13,16 +12,19 @@ services:
 
   mongo:
     image: mongo:2.6
+    restart: unless-stopped
     volumes:
       - mongo_data:/data/db
 
   codeboard:
     build: ./codeboard
+    restart: unless-stopped
     ports:
       - "3000:3000"
     environment:
       - NODE_ENV=development
       - PORT=3000
+      - WS_HOSTNAME=${WS_HOSTNAME:-}
     depends_on:
       - mysql
       - mongo
@@ -33,10 +35,13 @@ services:
 
   mantra:
     build: ./mantra
+    restart: unless-stopped
     ports:
       - "9090:9090"
     environment:
+      - NODE_ENV=production
       - MANTRA_PATH=/tmp/projects
+      - DockerHostPort=2375
     volumes:
       - ./mantra:/app
       - /app/node_modules
@@ -45,10 +50,13 @@ services:
 
   kali:
     build: ./kali
+    restart: unless-stopped
     ports:
       - "9091:9091"
     environment:
+      - NODE_ENV=production
       - KALI_PATH=/tmp/projects
+      - NODE_PORT=9091
     volumes:
       - ./kali:/app
       - /app/node_modules

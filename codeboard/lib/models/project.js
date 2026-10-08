@@ -40,13 +40,13 @@ module.exports = function(sequelize, DataTypes) {
       timeRestrictionEnd: {type: DataTypes.DATE, defaultValue: DataTypes.NOW},
 
       // is the access to the project via LTI allowed
-      isLtiAllowed: {type: DataTypes.BOOLEAN, defaultValue: false},
+      isLtiAllowed: {type: DataTypes.BOOLEAN, defaultValue: true},
 
       // the lti key
-      ltiKey: {type: DataTypes.STRING, defaultValue: ''},
+      ltiKey: {type: DataTypes.STRING, defaultValue: 'TAU_CS101'},
 
       // the lti secret
-      ltiSecret: {type: DataTypes.STRING, defaultValue: ''}
+      ltiSecret: {type: DataTypes.STRING, defaultValue: 'TAU_CS101_V'}
     },
     {
       classMethods: {

@@ -39,7 +39,27 @@ var getVMRunConfig = function (aLanguage, aProjectPath) {
 
 var _getVMConfig = function (aCommandPrefix, aLanguage, aProjectPath) {
 
-  var _cmd = aCommandPrefix + ' -u cobo --ulimit nproc=1024:1536 --net="none" -v ' + aProjectPath + ':' + aProjectPath + ' ';
+  var securityFlags = [
+    '--network=none',
+    '--cpus=0.5',
+    '--memory=256m',
+    '--memory-swap=256m',
+    '--pids-limit=128',
+    '--read-only',
+    '--tmpfs /tmp:rw,nosuid,size=32m',
+    '--cap-drop=ALL',
+    '--security-opt=no-new-privileges:true',
+    '-e PYTHONDONTWRITEBYTECODE=1',
+    '-e PYTHONUNBUFFERED=1',
+    '-e OPENBLAS_NUM_THREADS=1',
+    '-e MKL_NUM_THREADS=1',
+    '-e NUMEXPR_NUM_THREADS=1',
+    '-e OMP_NUM_THREADS=1',
+    '-e VECLIB_MAXIMUM_THREADS=1',
+    '-u cobo'
+  ].join(' ');
+
+  var _cmd = aCommandPrefix + ' ' + securityFlags + ' -v ' + aProjectPath + ':' + aProjectPath + ':ro ';
 
   switch (aLanguage) {
     case 'Python-UnitTest':

@@ -15,7 +15,15 @@ var fs = require('fs'),
   Sequelize = require('sequelize'),
   lodash = require('lodash'),
   config = require('../config/config.js'),
-  sequelize = new Sequelize(config.db.database, config.db.username, config.db.password, {host: config.db.host, port: config.db.port, logging: false}),
+  sequelize = new Sequelize(config.db.database, config.db.username, config.db.password, {
+    host: config.db.host,
+    port: config.db.port,
+    logging: false,
+    define: {
+      charset: 'utf8',
+      collate: 'utf8_general_ci'
+    }
+  }),
   db        = {};
 
  fs

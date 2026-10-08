@@ -16,6 +16,6 @@ module.exports = {
     // the Url of the Docker Remote API
     hostIP: process.env.DockerHostUrl || "127.0.0.1",
     // the port of the Docker Remote API
-    hostPort: process.env.DockerHostPort || "4243"
+    hostPort: process.env.DockerHostPort || "2375"
   }
 };

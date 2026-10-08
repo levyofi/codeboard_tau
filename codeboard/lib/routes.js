@@ -5,6 +5,7 @@ var index = require('./controllers/index.js'),
   projectCtrl = require('./controllers/projectCtrl.js'),
   userCtrl = require('./controllers/userCtrl.js'),
   uploadCtrl = require('./controllers/uploadCtrl.js'),
+  importCtrl = require('./controllers/importCtrl.js'),
   mw = require('./middleware.js'),
   logCtrl = require('./controllers/logCtrl.js'),
   supportCtrl = require('./controllers/supportCtrl.js');
@@ -38,6 +39,7 @@ module.exports = function(app) {
   app.get('/api/users/:username', userCtrl.getUser);
 
   app.post('/api/users/:username/settings/userImage', mw.isAuth, mw.isSelf, uploadCtrl.userImage); // update the user profile picture
+  app.post('/api/users/:username/import/zip', mw.isAuth, mw.isSelf, importCtrl.importZipForUser); // import projects from zip
   app.get('/api/users/:username/settings', mw.isAuth, mw.isSelf, userCtrl.getUserSettings); // get the user data for displaying in the settings form; this contains data that otherwise should be secret, e.g. the non-public email of the user
   app.put('/api/users/:username/settings', mw.isAuth, mw.isSelf, userCtrl.putUserSettings); // update the user data
   app.put('/api/users/:username/settings/password', mw.isAuth, mw.isSelf, userCtrl.putPassword); // update the user's password

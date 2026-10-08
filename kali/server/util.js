@@ -113,7 +113,7 @@ exports.executeCommand = function (command, timeout, callBack) {
       if (error.signal == 'SIGTERM') {
         stderr = 'Waring: your command exceeded the time limit of ' + timeout + ' seconds.' +
           '\nCompilations and executions may not exceed their time limits.' +
-          '\nContact us at info@codeboard.io if your programs need to run for longer times.'
+          '\nContact us at info@codeboard.lifetau.cc if your programs need to run for longer times.'
       }
     }
     callBack(stdout, stderr);

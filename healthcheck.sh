@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Health check & watchdog script for Codeboard Tau
+# Checks container health, tests the HTTP endpoint, cleans old temp folders,
+# and automatically recovers containers if any service fails.
+
+CODEBOARD_DIR="/home/ofir/tau/codeboard_tau"
+TIMESTAMP="$(date '+%Y-%m-%d %H:%M:%S')"
+
+cd "$CODEBOARD_DIR"
+
+# 1. Ensure /tmp/projects exists with correct permissions
+mkdir -p /tmp/projects
+chmod 777 /tmp/projects 2>/dev/null || true
+
+# 2. Cleanup project folders older than 60 minutes to prevent disk exhaustion
+find /tmp/projects -mindepth 1 -maxdepth 1 -mmin +60 -exec rm -rf {} + 2>/dev/null || true
+
+# 3. Check container states
+REQUIRED_SERVICES=("codeboard" "mantra" "kali" "mysql" "mongo")
+FAILED_SERVICES=()
+
+for svc in "${REQUIRED_SERVICES[@]}"; do
+    STATUS=$(docker compose ps "$svc" --format '{{.Status}}' 2>/dev/null || echo "")
+    if [[ ! "$STATUS" =~ ^Up ]]; then
+        FAILED_SERVICES+=("$svc")
+    fi
+done
+
+# 4. Check if Codeboard web service is responding
+HTTP_OK=false
+if docker exec codeboard_tau-codeboard-1 wget -q -O /dev/null http://localhost:3000/ 2>/dev/null; then
+    HTTP_OK=true
+fi
+
+# 5. Recovery if any service is down
+if [ ${#FAILED_SERVICES[@]} -gt 0 ] || [ "$HTTP_OK" = false ]; then
+    echo "[$TIMESTAMP] WARNING: Codeboard stack issue detected!"
+    if [ ${#FAILED_SERVICES[@]} -gt 0 ]; then
+        echo "[$TIMESTAMP] Non-running services: ${FAILED_SERVICES[*]}"
+    fi
+    if [ "$HTTP_OK" = false ]; then
+        echo "[$TIMESTAMP] Web endpoint on port 3000 is not responding!"
+    fi
+    echo "[$TIMESTAMP] Attempting auto-recovery with 'docker compose up -d'..."
+    docker compose up -d
+    echo "[$TIMESTAMP] Recovery command executed."
+else
+    echo "[$TIMESTAMP] OK: All services (codeboard, mantra, kali, mysql, mongo) are healthy."
+fi

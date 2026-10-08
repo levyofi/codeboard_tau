@@ -251,8 +251,8 @@ app.controller('IdeCtrl',
 
         // counter for the number of messages added to the output (1 on every WS send event)
         var numOfMessages = 0;
-        // max number of messages we allow
-        var maxNumOfMessageCharacters = 15000;
+        // max number of characters we allow in terminal output (increased for rich HTML plots and images)
+        var maxNumOfMessageCharacters = 500000;
 
         // if aRenderAsHtmlOutput is undefined, default to false
         // if the language doesn't require compilation, e.g. Python, enable the html rendering of the output
@@ -276,6 +276,8 @@ app.controller('IdeCtrl',
             function (errorResponse) {
               $log.debug('websocketSrvjs.onOpen: problem starting container.');
               $log.debug(errorResponse);
+              var statusText = (errorResponse && errorResponse.status) ? ('status ' + errorResponse.status) : 'server unreachable';
+              addToOutput('\n-- Error starting container (' + statusText + '). Please try again. --\n', false);
             });
         };
 
@@ -297,10 +299,14 @@ app.controller('IdeCtrl',
         }
 
         // Function to handle the event of the WS closing
-        var onWSCloseCallback = function() {
+        var onWSCloseCallback = function(aHadError) {
           // if no message was added via WS, we set a message that the action completed
           if(numOfMessages === 0) {
-            addToOutput('--Session ended without output.--', false);
+            if (aHadError) {
+              addToOutput('--Session ended: Connection to execution server failed or was lost.--', false);
+            } else {
+              addToOutput('--Session ended without output.--', false);
+            }
           }
 
           // we no longer have a stoppableAction
@@ -1062,8 +1068,7 @@ app.controller('IdeCtrl',
               setOutput('<span style="color: red">' +
                 'WARNING: Unable to save your changes.<br><br>' +
                 "What now: maybe you're currently not logged in.<br>" +
-                'Open a new browser tab for codeboard.io, login, and then come back to this tab and try to save your changes.<br>' +
-                'If the problem persists, contact us at: info@codeboard.io' +
+                'Open a new browser tab for codeboard.lifetau.cc, login, and then come back to this tab and try to save your changes.<br>' +
                 '</span>', true);
             }
           );

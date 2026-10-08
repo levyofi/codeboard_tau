@@ -49,7 +49,91 @@
     <div class="row" ng-show="currentUserIsSelf">
       <div class="col-md-12">
         <a class="btn btn-success" id="userProjects_createProject" href="/projects/new">Create new project</a>
+        <button class="btn btn-primary" id="userProjects_importProject" ng-click="showImportSection = !showImportSection">
+          <span class="glyphicon glyphicon-import"></span> Import projects (.zip)
+        </button>
         <a class="btn btn-default" ng-href="/users/{{user.username}}/settings">Edit user settings</a>
+      </div>
+    </div>
+
+    <!-- Import projects section -->
+    <div class="row" ng-show="currentUserIsSelf && showImportSection" style="margin-top: 15px;">
+      <div class="col-md-12">
+        <div class="panel panel-info">
+          <div class="panel-heading">
+            <h3 class="panel-title"><span class="glyphicon glyphicon-folder-open"></span> Import Projects from ZIP Archive</h3>
+          </div>
+          <div class="panel-body">
+            <p>Upload a zip archive (such as <code>user_projects.zip</code> containing <code>&lt;id&gt;_&lt;name&gt;</code> folders). The projects will be recreated with their exact IDs in your account.</p>
+
+            <div class="checkbox" style="margin-bottom: 15px;">
+              <label>
+                <input type="checkbox" ng-model="importOptions.overwrite"> Overwrite existing projects if IDs already exist
+              </label>
+            </div>
+
+            <div style="margin-bottom: 15px;">
+              <div class="btn btn-default" ng-file-select="onZipFileChosen($files)" ng-disabled="importState.uploading">
+                <span class="glyphicon glyphicon-folder-open"></span> Choose ZIP file
+              </div>
+              <span ng-show="importState.selectedFileName" style="margin-left: 10px; font-size: 14px;">
+                <strong>Selected:</strong> {{importState.selectedFileName}} ({{importState.selectedFileSize}})
+                <button type="button" class="btn btn-link btn-xs" ng-click="clearSelectedFile()" ng-disabled="importState.uploading" title="Clear selected file" style="color: #a94442;">
+                  <span class="glyphicon glyphicon-remove"></span>
+                </button>
+              </span>
+            </div>
+
+            <!-- Explicit Import button that activates after choosing a file -->
+            <div>
+              <button class="btn btn-success" id="userProjects_executeImportButton" ng-click="startImport()" ng-disabled="!importState.selectedFile || importState.uploading">
+                <span class="glyphicon glyphicon-import"></span> Import
+              </button>
+              <span ng-show="!importState.selectedFile && !importState.uploading" class="text-muted" style="margin-left: 10px; font-style: italic;">
+                (Please choose a .zip file first)
+              </span>
+            </div>
+
+            <div ng-show="importState.uploading" class="progress" style="margin-top: 15px;">
+              <div class="progress-bar progress-bar-striped active" role="progressbar" style="width: 100%">
+                Extracting archive & creating projects in database...
+              </div>
+            </div>
+
+            <div ng-show="importState.successMessage" class="alert alert-success" style="margin-top: 15px;">
+              <h4><span class="glyphicon glyphicon-ok-circle"></span> Import Completed</h4>
+              <p>{{importState.successMessage}}</p>
+              <div style="max-height: 220px; overflow-y: auto; margin-top: 10px;" ng-show="importState.results.length > 0">
+                <table class="table table-condensed table-bordered" style="background-color: #fff;">
+                  <thead>
+                    <tr>
+                      <th style="width: 100px;">Project ID</th>
+                      <th>Project Name</th>
+                      <th style="width: 80px;">Files</th>
+                      <th style="width: 120px;">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr ng-repeat="res in importState.results">
+                      <td><strong>{{res.id}}</strong></td>
+                      <td>{{res.name}}</td>
+                      <td>{{res.fileCount}}</td>
+                      <td>
+                        <span class="label" ng-class="{'label-success': res.status==='created', 'label-info': res.status==='overwritten', 'label-warning': res.status.indexOf('skipped')!==-1}">
+                          {{res.status}}
+                        </span>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div ng-show="importState.errorMessage" class="alert alert-danger" style="margin-top: 15px;">
+              <span class="glyphicon glyphicon-exclamation-sign"></span> <strong>Error:</strong> {{importState.errorMessage}}
+            </div>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -101,7 +185,7 @@
             <div class="col-md-12">
               <label>Share</label>
               <p>
-                <a href="/projects/{{prj.id}}">https://codeboard.io/projects/{{prj.id}}</a>
+                <a href="/projects/{{prj.id}}">https://codeboard.lifetau.cc/projects/{{prj.id}}</a>
               </p>
             </div>
           </div>
@@ -169,7 +253,7 @@
             <div class="col-md-12">
               <label>Share</label>
               <p>
-                <a href="https://codeboard.io/projects/{{prj.id}}">https://codeboard.io/projects/{{prj.id}}</a>
+                <a href="/projects/{{prj.id}}">https://codeboard.lifetau.cc/projects/{{prj.id}}</a>
               </p>
             </div>
           </div>

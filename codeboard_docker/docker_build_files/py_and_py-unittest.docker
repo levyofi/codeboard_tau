@@ -1,31 +1,49 @@
 # Docker file to create a container for running Python.
-# Will install Python (which has Unit tests build in) for Ubuntu 14.04.
+# Modernized for Ubuntu 22.04 with Python 3, numpy, scipy, pandas, PIL (pillow), and matplotlib.
 #
-# Addtional packages:
-#		* numpy (a numerical library)
-#		* scipy (a scientific library)
-#
-# To build this file execute (including "." at the end): docker build --file="py_and_py-unittest.docker" --tag="cobo/python" --rm=true .
-#
-# Note: we're only using a single RUN command to minimize the number of layers
-# that Docker will create (every RUN commands creates a new layer). Commands are
-# conncatenated with && and a new line is indicated with \
-#
-#
-# author: hce
-# date: March 15, 2015
-# version: 1.0
+# To build this file execute (from codeboard_docker directory):
+#   docker build --file="docker_build_files/py_and_py-unittest.docker" --tag="cobo/python" --rm=true .
 
-# all compilers run on cobo/ubuntu (make sure you've build that one already)
-FROM cobo/ubuntu
+FROM ubuntu:22.04
 
-RUN \
-	# update the package manager
-	apt-get update && \
+# create group and user "cobo"; install bc
+RUN groupadd --gid 2506 cobo && \
+	useradd --uid 2506 --gid 2506 -m -d /home/cobo cobo && \
+	chsh -s /bin/bash cobo
 
-	# install Python
-	apt-get install -y --force-yes \
-		python python-numpy python-scipy
+# install bc, python3, pip, and data science / imaging packages:
+# numpy, scipy, pandas, PIL (pillow), and matplotlib
+RUN apt-get update && \
+	DEBIAN_FRONTEND=noninteractive apt-get install -y \
+		bc \
+		python3 \
+		python-is-python3 \
+		python3-pip \
+		python3-numpy \
+		python3-scipy \
+		python3-pandas \
+		python3-pil \
+		python3-matplotlib && \
+	test -e /usr/bin/pip || ln -s /usr/bin/pip3 /usr/bin/pip && \
+	apt-get clean && \
+	rm -rf /var/lib/apt/lists/*
+
+# copy the script which all containers use to execute "compile" and "run" commands
+COPY ./files_for_image/cobo-exec.sh /home/cobo/
+RUN chmod +x /home/cobo/cobo-exec.sh && chown cobo:cobo /home/cobo/cobo-exec.sh
+
+# copy plotsforcodeboard helper module into Python's global dist-packages
+COPY ./files_for_image/plotsforcodeboard.py /usr/lib/python3/dist-packages/
+RUN chmod 644 /usr/lib/python3/dist-packages/plotsforcodeboard.py && \
+	mkdir -p /tmp/matplotlib && chmod 777 /tmp/matplotlib
+
+# Restrict linear algebra thread pools and configure writable matplotlib cache
+ENV OPENBLAS_NUM_THREADS=1 \
+    MKL_NUM_THREADS=1 \
+    NUMEXPR_NUM_THREADS=1 \
+    OMP_NUM_THREADS=1 \
+    VECLIB_MAXIMUM_THREADS=1 \
+    MPLCONFIGDIR=/tmp/matplotlib
 
 # set maintainer
 MAINTAINER cobo <support@codeboard.io>

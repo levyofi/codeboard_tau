@@ -39,9 +39,16 @@ var postRequestHTTP = function (url, aPostData, aMantraNode) {
       // handle the error cases
       if (res.statusCode >= 400) {
         // create an error object
+        var errMsg = 'HTTP error ' + res.statusCode;
+        if (resBody && typeof resBody === 'object' && resBody.msg) {
+          errMsg = resBody.msg;
+        } else if (typeof resBody === 'string' && resBody.trim().length > 0) {
+          errMsg = resBody;
+        }
+
         var errPayload = {
           statusCode: res.statusCode,
-          msg: resBody.msg
+          msg: errMsg
         };
 
         // reject the promise
@@ -101,9 +108,10 @@ var postRequestHTTP = function (url, aPostData, aMantraNode) {
         }
         else {
           // payload for the different Urls (still needs to be modified with the mantra_node)
-          successPayload.streamUrl = config.codeboard.wsHostname + resBody.stream.pathname +  resBody.stream.search;
+          var wsHost = config.codeboard && config.codeboard.wsHostname ? config.codeboard.wsHostname : '';
+          successPayload.streamUrl = wsHost + resBody.stream.pathname +  resBody.stream.search;
           successPayload.startUrl = '/api/startContainer' + resBody.start.pathname;
-          successPayload.stopUrl = '/api/stopContainer' + resBody.stop.pathnam;
+          successPayload.stopUrl = '/api/stopContainer' + resBody.stop.pathname;
 
           if (mantraNode && mantraNode !== '') {
             successPayload.streamUrl += '&mantra=' + mantraNode;

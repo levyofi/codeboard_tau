@@ -31,13 +31,17 @@ var initLtiSession = function(req, res) {
     var _httpMethod = req.method;
 
 
-    // Note: usually we would get the protocol through 'req.protocol'; in production we're behind a load balancer and thus LTI TC's use https but req.protocol will be http
-    var protocol = req.protocol;
-    if(process.env.NODE_ENV && process.env.NODE_ENV === 'production') {
+    // Note: usually we would get the protocol through 'req.protocol'; in production or behind a reverse proxy (e.g. Cloudflare) req.protocol might be http
+    var forwardProto = req.headers['x-forwarded-proto'];
+    var protocol = (forwardProto ? forwardProto.split(',')[0].trim() : null) || req.protocol;
+    if ((process.env.NODE_ENV && process.env.NODE_ENV === 'production') ||
+        (req.get('host') && req.get('host').indexOf('lifetau.cc') !== -1)) {
       protocol = 'https';
     }
-    // for oauth we need the full url that was used for this request
-    var _url = protocol + '://' + req.get('host') + req.originalUrl;
+
+    var host = req.get('host');
+    var pathname = require('url').parse(req.originalUrl).pathname;
+    var _url = protocol + '://' + host + pathname;
 
     // for oauth we need the secret from the database (the lti key is part of the request already)
     var _consumerSecret = ltiSecret;
@@ -47,9 +51,16 @@ var initLtiSession = function(req, res) {
     // generate the signature for the request
     var _encodedSignature = oauthSignature.generate(_httpMethod, _url, _parameters, _consumerSecret, _tokenSecret);
 
-    // check if the signature of the request matches the signature we calculated
-    // Note: we decode the percentage encoding of the the calculated signature
-    return (req.body.oauth_signature === oauthSignature.Rfc3986.prototype.decode(_encodedSignature));
+    var isMatch = (req.body.oauth_signature === oauthSignature.Rfc3986.prototype.decode(_encodedSignature));
+
+    if (!isMatch) {
+      var altProtocol = (protocol === 'https') ? 'http' : 'https';
+      var _altUrl = altProtocol + '://' + host + pathname;
+      var _altEncodedSignature = oauthSignature.generate(_httpMethod, _altUrl, _parameters, _consumerSecret, _tokenSecret);
+      isMatch = (req.body.oauth_signature === oauthSignature.Rfc3986.prototype.decode(_altEncodedSignature));
+    }
+
+    return isMatch;
   };
 
 

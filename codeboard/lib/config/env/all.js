@@ -38,7 +38,8 @@ module.exports = {
 
   codeboard: {
     // protocol and hostname that's presented when announcing a WebSocket address (e.g. to connect to a container)
-    wsHostname: 'ws://localhost:9090'
+    // If empty, the client browser dynamically uses its current origin (wss:// for HTTPS tunnel, ws:// for localhost)
+    wsHostname: process.env.CODEBOARD_WS_HOSTNAME || process.env.WS_HOSTNAME || ''
   },
 
   // settings of the Mantra service (for compiling and running programs)
@@ -72,7 +73,7 @@ module.exports = {
 
     // the email address from which emails are send (welcome email, password reset email)
     // this address will show as the sender of the email
-    defaultEmail: 'Open-Codeboard Info <info@open.codeboard.io>'
+    defaultEmail: 'Codeboard Info <info@codeboard.lifetau.cc>'
   },
 
   // configuration for session data

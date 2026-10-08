@@ -874,6 +874,7 @@ var initLtiSession = function (req, res) {
 
   // the id of project
   var _projectId = req.params.projectId;
+  console.log('initLtiSession incoming req.body:', JSON.stringify(req.body));
 
   // the lti POST might have a query string such as: /lti/project/17?view=1.0-2.1
   // we want to forward the query string as part of our redirect
@@ -901,13 +902,17 @@ var initLtiSession = function (req, res) {
     // for oauth we need the method that was used for this request
     var _httpMethod = req.method;
 
-    // Note: usually we would get the protocol through 'req.protocol'; in production we're behind a load balancer and thus LTI-Tool-Consumers use https but req.protocol will be http
-    var protocol = req.protocol;
-    if(process.env.NODE_ENV && process.env.NODE_ENV === 'production') {
+    // Note: usually we would get the protocol through 'req.protocol'; in production or behind a reverse proxy (e.g. Cloudflare) req.protocol might be http
+    var forwardProto = req.headers['x-forwarded-proto'];
+    var protocol = (forwardProto ? forwardProto.split(',')[0].trim() : null) || req.protocol;
+    if ((process.env.NODE_ENV && process.env.NODE_ENV === 'production') ||
+        (req.get('host') && req.get('host').indexOf('lifetau.cc') !== -1)) {
       protocol = 'https';
     }
-    // for oauth we need the full url that was used for this request
-    var _url = protocol + '://' + req.get('host') + req.originalUrl;
+
+    var host = req.get('host');
+    var pathname = require('url').parse(req.originalUrl).pathname;
+    var _url = protocol + '://' + host + pathname;
 
     // for oauth we need the secret from the database (the lti key is part of the request already)
     var _consumerSecret = ltiSecret;
@@ -917,9 +922,17 @@ var initLtiSession = function (req, res) {
     // generate the signature for the request
     var _encodedSignature = oauthSignature.generate(_httpMethod, _url, _parameters, _consumerSecret, _tokenSecret);
 
-    // check if the signature of the request matches the signature we calculated
-    // Note: we decode the percentage encoding of the the calculated signature
-    return (req.body.oauth_signature === oauthSignature.Rfc3986.prototype.decode(_encodedSignature));
+    var isMatch = (req.body.oauth_signature === oauthSignature.Rfc3986.prototype.decode(_encodedSignature));
+
+    // Fallback: in case consumer signed using alternate protocol (e.g., http vs https)
+    if (!isMatch) {
+      var altProtocol = (protocol === 'https') ? 'http' : 'https';
+      var _altUrl = altProtocol + '://' + host + pathname;
+      var _altEncodedSignature = oauthSignature.generate(_httpMethod, _altUrl, _parameters, _consumerSecret, _tokenSecret);
+      isMatch = (req.body.oauth_signature === oauthSignature.Rfc3986.prototype.decode(_altEncodedSignature));
+    }
+
+    return isMatch;
   };
 
 
@@ -977,34 +990,42 @@ var initLtiSession = function (req, res) {
       // the redirect triggers a GET request for the project and has the parameters
       // the can be used to identify the lti session when the user submits her solution
 
-      // encode the userId so we can put is a URL parameter
-      var _userId = encodeURIComponent(req.body.user_id);
-
-      // return a redirect; this will trigger a 'get' request for the project with parameters about the user and lti session
-      var _uriParams = encodeURI('ltiSessionId=' + _ltiSession.id + '&ltiUserId=' + _userId + '&ltiNonce=' + req.body.oauth_nonce);
-
+      var paramsList = [
+        'ltiSessionId=' + encodeURIComponent(_ltiSession.id),
+        'ltiUserId=' + encodeURIComponent(req.body.user_id || ''),
+        'ltiNonce=' + encodeURIComponent(req.body.oauth_nonce || '')
+      ];
 
       // LTI allows the tool consumer, e.g. edX, to send custom parameters as part of the initial
       // LTI request. Those custom parameters are part of the req.body and are prefixed with "custom_".
-      // See also https://www.imsglobal.org/specs/ltiv1p1p1/implementation-guide#toc-3
-      // We want to extract any custom parameter and rewrite them to normal URL query strings so Codeboard can handle them.
       // All LTI custom parameters will start with the keyword "custom_" so we look for those.
       for (var propertyInReqBody in req.body) {
-        if (propertyInReqBody.substr(0, 7) === 'custom_') {
-
-          // get the parameter in from key=value (but remove the prefixed "custom_")
-          var parameter = propertyInReqBody.substr(7) + '=' + req.body[propertyInReqBody];
-
-          // append the parameter as a new uri parameter
-          _uriParams += '&' + parameter;
+        if (propertyInReqBody && propertyInReqBody.substr(0, 7) === 'custom_') {
+          var paramKey = propertyInReqBody.substr(7);
+          var paramVal = req.body[propertyInReqBody];
+          if (typeof paramVal === 'object') {
+            paramVal = JSON.stringify(paramVal);
+          }
+          paramsList.push(encodeURIComponent(paramKey) + '=' + encodeURIComponent(paramVal));
         }
       }
 
-      res.redirect('/projects/' + _projectId + '?' + _uriParams);
+      var forwardProto = req.headers['x-forwarded-proto'];
+      var protocol = (forwardProto ? forwardProto.split(',')[0].trim() : null) || req.protocol;
+      if ((process.env.NODE_ENV && process.env.NODE_ENV === 'production') ||
+          (req.get('host') && req.get('host').indexOf('lifetau.cc') !== -1)) {
+        protocol = 'https';
+      }
+      var host = req.get('host');
+      var _redirectUrl = protocol + '://' + host + '/projects/' + _projectId + '?' + paramsList.join('&');
+      res.redirect(_redirectUrl);
     })
     .catch(function(err) {
 
-      console.log('Error in projectjs.initLtiSession: ' + JSON.stringify(err));
+      console.log('Error in projectjs.initLtiSession:', err);
+      if (err && err.stack) {
+        console.log(err.stack);
+      }
 
       if(err && err.statusCode === 401) {
         res.status(401).json({msg: 'You are not authorized to access this page. Please check that this project allows for LTI access and that key/secret are correct.'});

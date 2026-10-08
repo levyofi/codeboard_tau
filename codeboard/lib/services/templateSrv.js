@@ -62,7 +62,10 @@ exports.createProjectFromTemplate = function(projectname, description, language,
     language: language,
     description: description,
     isPrivate: isPrivate,
-    lastUId: 20 // TODO: this needs to be calculated based on the number of files in the project
+    lastUId: 20, // TODO: this needs to be calculated based on the number of files in the project
+    isLtiAllowed: true,
+    ltiKey: 'TAU_CS101',
+    ltiSecret: 'TAU_CS101_V'
   };
 
 

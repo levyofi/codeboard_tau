@@ -125,7 +125,7 @@ var submitGradeToLtiToolConsumer = function(projectId, ltiSessionId, ltiUser, lt
           'Try the following options:' +
           '\n1) Submit your solution again.' +
           '\n2) If resubmitting does not help, reload the page and try again (make sure to save your changes before reloading).' +
-          '\n3) If the problem remains, please send this message to info@codeboard.io.');
+          '\n3) If the problem remains, please send this message to info@codeboard.lifetau.cc.');
       }
       else {
         // make the request that sends the grade
@@ -137,7 +137,7 @@ var submitGradeToLtiToolConsumer = function(projectId, ltiSessionId, ltiUser, lt
 
       // if we got some error from the TC, report it.
       if(res[0].statusCode !== 200) {
-       return Promise.reject('Error while submitting grade to LTI TC platform. Try to submit again or report the problem to info@codeboard.io: \n' + res[1]);
+       return Promise.reject('Error while submitting grade to LTI TC platform. Try to submit again or report the problem to info@codeboard.lifetau.cc: \n' + res[1]);
       }
 
       return result;

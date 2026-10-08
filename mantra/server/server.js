@@ -19,7 +19,8 @@ var express = require('express'),
 
 // Setup express app
 var app = express();
-app.use(bodyParser.json());
+app.use(bodyParser.json({limit: '50mb'}));
+app.use(bodyParser.urlencoded({limit: '50mb', extended: true}));
 
 
 // Initialize the Winston logger level.

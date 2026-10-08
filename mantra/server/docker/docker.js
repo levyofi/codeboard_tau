@@ -49,22 +49,32 @@ var createContainer = function createContainer(aContainerImage, aCommand, aWorki
     OpenStdin: true,
     Tty: true,
     NetworkDisabled: true,
+    Env: [
+      'PYTHONDONTWRITEBYTECODE=1',
+      'PYTHONUNBUFFERED=1',
+      'OPENBLAS_NUM_THREADS=1',
+      'MKL_NUM_THREADS=1',
+      'NUMEXPR_NUM_THREADS=1',
+      'OMP_NUM_THREADS=1',
+      'VECLIB_MAXIMUM_THREADS=1'
+    ],
+    User: 'cobo',
     HostConfig: {
-      Binds: [aWorkingDir + ':' + aWorkingDir],
+      Runtime: 'runc',
+      Binds: [aWorkingDir + ':' + aWorkingDir + ':ro'],
+      NanoCpus: 500000000,           // 0.5 CPU core
+      Memory: 256 * 1024 * 1024,     // 256 MB hard cap
+      MemorySwap: 256 * 1024 * 1024, // 256 MB (no swap)
+      PidsLimit: 128,                // Fork bomb prevention with headroom for math/JVM thread pools
+      ReadonlyRootfs: true,          // Read-only filesystem
+      Tmpfs: {
+        '/tmp': 'rw,nosuid,size=32m'
+      },
+      CapDrop: ['ALL'],
+      SecurityOpt: ['no-new-privileges:true'],
       Ulimits: [{Name: 'nproc', Soft: config.docker.ulimitNProcSoft, Hard: config.docker.ulimitNProcHard}]
     }
   };
-
-  // in development, when using Mac, we want to run the docker with root user
-  // this is because otherwise Mantra needs to write files to disk also as "cobo" user (with same uid and gid)
-  // that's too inconvenient for development
-  // Note however: the default Docker files are using the cobo user. I.e. that Eiffel pre-compiles do not
-  // exist for the root user but only the cobo user
-  if (config.env === 'development') {
-    payload.User = 'root';
-  } else {
-    payload.User = 'cobo';
-  }
 
 
   // the settings for the request we send to the Docker API
@@ -380,6 +390,8 @@ var attachAndRunContainer = function attachAndRunContainer (aContainerId) {
       connection.on('message', function(message) {
         if (message.type === 'utf8') {
           stdOutput += message.utf8Data;
+        } else if (message.type === 'binary' && message.binaryData) {
+          stdOutput += message.binaryData.toString('utf8');
         }
       });
 

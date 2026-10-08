@@ -14,9 +14,7 @@ echo "This script will create all Docker images used by Codeboard and Mantra."
 echo ""
 echo "IMPORTANT: make sure that Mantra is NOT RUNNING. Its monitoring features"
 echo "will interfere with the creation of Docker images."
-echo ""
-echo "Press any key to continue (Ctrl+c to quit)."
-read INPUT
+echo "Starting build..."
 
 # the base Ubuntu image which all the other images use
 docker build --file="docker_build_files/cobo_ubuntu.docker" --tag="cobo/ubuntu" --rm=true .

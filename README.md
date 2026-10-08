@@ -30,14 +30,14 @@ Codeboard requires language-specific execution sandboxes (like Python or Java) t
    ```
 *(This may take a few minutes as it pulls down base images like Ubuntu and installs the necessary compilers).*
 
-### 2. Configure the WebSocket Endpoint
-When a user clicks "Run", the Codeboard frontend tells their browser to establish a direct WebSocket connection with the Mantra service (running on port 9090) to stream the real-time execution output. 
+### 2. Configure the WebSocket Endpoint (Automatic)
+When a user clicks "Run", real-time execution output streams via WebSockets.
 
-You must configure Codeboard so it knows your server's domain or public IP.
+Codeboard automatically detects and routes WebSockets through the main server port (3000) using the client browser's origin:
+- **Tunnels / HTTPS:** Automatically uses `wss://<your-domain>/containers/...` (port 443).
+- **Localhost / HTTP:** Automatically uses `ws://localhost:3000/containers/...` (proxied to Mantra).
 
-1. Open `codeboard/lib/config/env/all.js`.
-2. Locate the `codeboard: { wsHostname: 'ws://localhost:9090' }` section.
-3. Replace `localhost` with your actual domain or IP address if you are hosting remotely (e.g., `ws://codeboard.mycompany.com:9090`).
+No manual configuration is required out of the box. However, if you wish to explicitly override the WebSocket endpoint hostname, you can set the `WS_HOSTNAME` environment variable (e.g. `WS_HOSTNAME=wss://codeboard.lifetau.cc`).
 
 ### 3. Launch the Stack
 Return to the root directory (where `docker-compose.yml` is located) and boot the entire system using Docker Compose.
