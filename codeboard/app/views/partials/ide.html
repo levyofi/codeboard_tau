@@ -165,22 +165,7 @@
                   </button>
                 </form>
 
-                <!-- Teaching Mode Active Controls (Right side of navbar) -->
-                <div class="nav navbar-nav navbar-right" ng-show="teachingMode.isPresentation" style="margin-right: 15px; margin-top: 10px;">
-                  <span class="label label-warning" style="font-size: 12px; padding: 5px 8px;">
-                    <span class="glyphicon glyphicon-blackboard"></span> Lecture Mode
-                  </span>
-                  <span style="margin-left: 8px; font-weight: bold; font-size: 12px;">Font: {{teachingMode.presentationFontSize}}px</span>
-                  <button type="button" class="btn btn-xs btn-default" style="margin-left: 4px;" ng-click="adjustPresentationFont(-2)" title="Decrease font size"><strong>A-</strong></button>
-                  <button type="button" class="btn btn-xs btn-default" style="margin-left: 2px;" ng-click="adjustPresentationFont(2)" title="Increase font size"><strong>A+</strong></button>
-                  <button type="button" class="btn btn-xs" ng-class="teachingMode.isReadOnly ? 'btn-danger' : 'btn-default'" style="margin-left: 8px;" ng-click="togglePresentationReadOnly()" title="Toggle Read-Only lock">
-                    <span class="glyphicon" ng-class="teachingMode.isReadOnly ? 'glyphicon-lock' : 'glyphicon-pencil'"></span>
-                    {{teachingMode.isReadOnly ? 'Locked' : 'Editable'}}
-                  </button>
-                  <button type="button" class="btn btn-xs btn-warning" style="margin-left: 8px;" ng-click="navBarClick('toggle_presentation_mode')" title="Exit Lecture Mode">
-                    <span class="glyphicon glyphicon-remove"></span> Exit
-                  </button>
-                </div>
+
 
                 <div class="nav navbar-nav navbar-right" ng-show="teachingMode.isStudentPreview" style="margin-right: 15px; margin-top: 10px;">
                   <span class="label label-info" style="font-size: 12px; padding: 5px 8px;">
@@ -240,13 +225,43 @@
             </div> <!-- end of left-part split-->
             <div id="ideRightPartOfMiddlePart"> <!-- begin of right-part of the middle part, that is the editor and tabs -->
               <!-- everything related to the editor -->
-                <div ng-controller="TabCtrl" id="ideTabArea"> <!-- the tabs -->
-                  <ul class="ideTabs">
+                <div ng-controller="TabCtrl" id="ideTabArea" style="overflow-y: hidden;"> <!-- the tabs -->
+                  <ul class="ideTabs" style="float: left;">
                     <li ng-repeat="tab in tabs" ng-class="{ideTabActive: tab.isActive}" ng-click="selectClick(tab.arrayIndex)" style="float: left;">
                       <span title="{{tab.title}}">{{tab.name}}</span>
                       <img src="images/close_light.png" onmouseover="this.src='images/close_dark.png'" onmouseout="this.src='images/close_light.png'" ng-click="closeClick(tab.arrayIndex)">
                     </li>
                   </ul>
+
+                  <!-- Quick Lecture Mode launch button next to tabs when not in lecture mode -->
+                  <button type="button" 
+                          class="btn btn-xs btn-default" 
+                          ng-show="currentRoleIsStaff() && !teachingMode.isPresentation" 
+                          ng-disabled="teachingMode.isStudentPreview" 
+                          ng-click="navBarClick('toggle_presentation_mode')" 
+                          title="Enter Lecture / Presentation Mode" 
+                          style="float: left; margin-left: 10px; margin-top: 7px; color: #555;">
+                    <span class="glyphicon glyphicon-blackboard"></span> Lecture Mode
+                  </button>
+
+                  <!-- Active Lecture Mode Controller to the right of tabs -->
+                  <div class="cobo-lecture-mode-controller" 
+                       ng-show="teachingMode.isPresentation" 
+                       style="float: left; margin-left: 10px; margin-top: 6px; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; background: #fff8e1; border: 1px solid #ffe082; border-radius: 4px; padding: 2px 6px;">
+                    <span class="label label-warning" style="font-size: 11px; padding: 3px 6px;">
+                      <span class="glyphicon glyphicon-blackboard"></span> Lecture Mode
+                    </span>
+                    <span style="font-weight: 600; font-size: 11px; color: #333; margin-left: 2px;">Font: {{teachingMode.presentationFontSize}}px</span>
+                    <button type="button" class="btn btn-xs btn-default" style="padding: 1px 5px;" ng-click="adjustPresentationFont(-2)" title="Decrease code font size"><strong>A-</strong></button>
+                    <button type="button" class="btn btn-xs btn-default" style="padding: 1px 5px;" ng-click="adjustPresentationFont(2)" title="Increase code font size"><strong>A+</strong></button>
+                    <button type="button" class="btn btn-xs" ng-class="teachingMode.isReadOnly ? 'btn-danger' : 'btn-default'" style="padding: 1px 6px; margin-left: 2px;" ng-click="togglePresentationReadOnly()" title="Toggle Read-Only lock">
+                      <span class="glyphicon" ng-class="teachingMode.isReadOnly ? 'glyphicon-lock' : 'glyphicon-pencil'"></span>
+                      {{teachingMode.isReadOnly ? 'Locked' : 'Editable'}}
+                    </button>
+                    <button type="button" class="btn btn-xs btn-warning" style="padding: 1px 6px; margin-left: 2px;" ng-click="navBarClick('toggle_presentation_mode')" title="Exit Lecture Mode">
+                      <span class="glyphicon glyphicon-remove"></span> Exit
+                    </button>
+                  </div>
                 </div>
                 <div class="ideEditorArea">
                   <div ng-hide="ace.isVisible" id="ideAceNotVisible">
