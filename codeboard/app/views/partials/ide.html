@@ -166,30 +166,18 @@
                 </form>
 
                 <!-- Teaching Mode Active Controls (Right side of navbar) -->
-                <div class="nav navbar-nav navbar-right" ng-show="teachingMode.isPresentation" style="margin-right: 15px; margin-top: 8px; display: flex; align-items: center; gap: 6px; white-space: nowrap;">
-                  <span class="label label-warning" style="font-size: 11px; padding: 4px 6px;">
+                <div class="nav navbar-nav navbar-right" ng-show="teachingMode.isPresentation" style="margin-right: 15px; margin-top: 10px;">
+                  <span class="label label-warning" style="font-size: 12px; padding: 5px 8px;">
                     <span class="glyphicon glyphicon-blackboard"></span> Lecture Mode
                   </span>
-                  <div class="btn-group btn-group-xs" title="Code Editor Font Size">
-                    <button type="button" class="btn btn-xs btn-default disabled" style="font-weight: bold; font-size: 11px; color: #333; padding: 2px 5px;">Code: {{teachingMode.presentationFontSize}}px</button>
-                    <button type="button" class="btn btn-xs btn-default" ng-click="adjustPresentationFont(-2)" title="Decrease code font size"><strong>A-</strong></button>
-                    <button type="button" class="btn btn-xs btn-default" ng-click="adjustPresentationFont(2)" title="Increase code font size"><strong>A+</strong></button>
-                  </div>
-                  <div class="btn-group btn-group-xs" title="Variables Watch Font Size">
-                    <button type="button" class="btn btn-xs btn-default disabled" style="font-weight: bold; font-size: 11px; color: #333; padding: 2px 5px;">Watch: {{teachingMode.watchFontSize}}px</button>
-                    <button type="button" class="btn btn-xs btn-default" ng-click="adjustWatchFontSize(-2)" title="Decrease watch font size"><strong>A-</strong></button>
-                    <button type="button" class="btn btn-xs btn-default" ng-click="adjustWatchFontSize(2)" title="Increase watch font size"><strong>A+</strong></button>
-                  </div>
-                  <div class="btn-group btn-group-xs" title="Terminal Output Font Size">
-                    <button type="button" class="btn btn-xs btn-default disabled" style="font-weight: bold; font-size: 11px; color: #333; padding: 2px 5px;">Term: {{teachingMode.terminalFontSize}}px</button>
-                    <button type="button" class="btn btn-xs btn-default" ng-click="adjustTerminalFontSize(-2)" title="Decrease terminal font size"><strong>A-</strong></button>
-                    <button type="button" class="btn btn-xs btn-default" ng-click="adjustTerminalFontSize(2)" title="Increase terminal font size"><strong>A+</strong></button>
-                  </div>
-                  <button type="button" class="btn btn-xs" ng-class="teachingMode.isReadOnly ? 'btn-danger' : 'btn-default'" style="margin-left: 2px;" ng-click="togglePresentationReadOnly()" title="Toggle Read-Only lock">
+                  <span style="margin-left: 8px; font-weight: bold; font-size: 12px;">Font: {{teachingMode.presentationFontSize}}px</span>
+                  <button type="button" class="btn btn-xs btn-default" style="margin-left: 4px;" ng-click="adjustPresentationFont(-2)" title="Decrease font size"><strong>A-</strong></button>
+                  <button type="button" class="btn btn-xs btn-default" style="margin-left: 2px;" ng-click="adjustPresentationFont(2)" title="Increase font size"><strong>A+</strong></button>
+                  <button type="button" class="btn btn-xs" ng-class="teachingMode.isReadOnly ? 'btn-danger' : 'btn-default'" style="margin-left: 8px;" ng-click="togglePresentationReadOnly()" title="Toggle Read-Only lock">
                     <span class="glyphicon" ng-class="teachingMode.isReadOnly ? 'glyphicon-lock' : 'glyphicon-pencil'"></span>
                     {{teachingMode.isReadOnly ? 'Locked' : 'Editable'}}
                   </button>
-                  <button type="button" class="btn btn-xs btn-warning" style="margin-left: 2px;" ng-click="navBarClick('toggle_presentation_mode')" title="Exit Lecture Mode">
+                  <button type="button" class="btn btn-xs btn-warning" style="margin-left: 8px;" ng-click="navBarClick('toggle_presentation_mode')" title="Exit Lecture Mode">
                     <span class="glyphicon glyphicon-remove"></span> Exit
                   </button>
                 </div>

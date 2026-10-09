@@ -1110,6 +1110,62 @@ app.controller('IdeCtrl',
         } catch (resizeErr) {
           $log.warn('Could not resize editor:', resizeErr);
         }
+
+        // Apply or remove presentation font styles immediately
+        $scope.applyPresentationFonts();
+      };
+
+      /**
+       * Injects dynamic CSS rules directly into document.head so font adjustments
+       * to the Watch Panel and Terminal Output take effect IMMEDIATELY on click.
+       */
+      $scope.applyPresentationFonts = function() {
+        var styleEl = document.getElementById('cobo-dynamic-presentation-fonts');
+        if (!$scope.teachingMode || !$scope.teachingMode.isPresentation) {
+          if (styleEl && styleEl.parentNode) {
+            styleEl.parentNode.removeChild(styleEl);
+          }
+          return;
+        }
+
+        var watchSize = $scope.teachingMode.watchFontSize || 16;
+        var termSize = $scope.teachingMode.terminalFontSize || 16;
+
+        var cssRules = [
+          '/* Dynamic Watch Panel Scaling */',
+          '#ideWatchPartOfMiddlePart, #ideWatchPartOfMiddlePart .ideWatchContent { font-size: ' + watchSize + 'px !important; }',
+          '#ideWatchPartOfMiddlePart .ideWatchHeader > div:first-child { font-size: ' + Math.round(watchSize * 1.15) + 'px !important; }',
+          '#ideWatchPartOfMiddlePart .ideWatchHeader .badge { font-size: ' + Math.round(watchSize * 0.72) + 'px !important; padding: 3px 8px !important; }',
+          '#ideWatchPartOfMiddlePart .ideWatchHeader .btn { font-size: ' + Math.round(watchSize * 0.85) + 'px !important; }',
+          '#ideWatchPartOfMiddlePart .ideWatchToolbar .btn { font-size: ' + Math.round(watchSize * 0.85) + 'px !important; }',
+          '#ideWatchPartOfMiddlePart .ideWatchToolbar input { font-size: ' + Math.round(watchSize * 0.85) + 'px !important; height: auto !important; padding: 4px 8px !important; }',
+          '#ideWatchPartOfMiddlePart .panel-heading span[style*="font-family: monospace"] { font-size: ' + watchSize + 'px !important; }',
+          '#ideWatchPartOfMiddlePart .panel-heading .label, #ideWatchPartOfMiddlePart .panel-heading .btn { font-size: ' + Math.round(watchSize * 0.72) + 'px !important; }',
+          '#ideWatchPartOfMiddlePart .panel-body, #ideWatchPartOfMiddlePart .panel-body div { font-size: ' + Math.round(watchSize * 0.85) + 'px !important; line-height: 1.45 !important; }',
+          '#ideWatchPartOfMiddlePart .cobo-df-table, #ideWatchPartOfMiddlePart .table, #ideWatchPartOfMiddlePart th, #ideWatchPartOfMiddlePart td { font-size: ' + Math.round(watchSize * 0.85) + 'px !important; }',
+          '#ideWatchPartOfMiddlePart .alert, #ideWatchPartOfMiddlePart div[style*="background: #e8f4fd"], #ideWatchPartOfMiddlePart div[style*="background: #f4faf6"] { font-size: ' + Math.round(watchSize * 0.85) + 'px !important; }',
+          '#ideWatchPartOfMiddlePart div[style*="background: #e8f4fd"] .badge, #ideWatchPartOfMiddlePart div[style*="background: #f4faf6"] .badge { font-size: ' + Math.round(watchSize * 0.72) + 'px !important; }',
+          '#ideWatchPartOfMiddlePart .text-center p { font-size: ' + Math.round(watchSize * 0.85) + 'px !important; }',
+          '.modal .cobo-df-table, .modal .table, .modal th, .modal td { font-size: ' + Math.round(watchSize * 0.85) + 'px !important; }',
+          '.modal [style*="max-width: 1100px"] h4 { font-size: ' + Math.round(watchSize * 1.15) + 'px !important; }',
+          '.modal [style*="max-width: 1100px"] div, .modal [style*="max-width: 1100px"] span, .modal [style*="max-width: 1100px"] small { font-size: ' + Math.round(watchSize * 0.85) + 'px !important; }',
+
+          '/* Dynamic Terminal Output Scaling */',
+          '.ideFooter, .ideFooter .ideOutput, .ideFooter .ideOutputText { font-size: ' + termSize + 'px !important; line-height: 1.45 !important; }',
+          '.ideFooter .ideOutput table, .ideFooter .ideOutput td, .ideFooter .ideOutput th, .ideFooter .ideOutput pre, .ideFooter .ideOutput code { font-size: ' + termSize + 'px !important; line-height: 1.45 !important; }',
+          '.ideFooter .ideFooterHeader > div:first-child { font-size: ' + Math.max(11, Math.round(termSize * 0.85)) + 'px !important; }',
+          '.ideFooter .ideFooterHeader .btn { font-size: ' + Math.max(11, Math.round(termSize * 0.85)) + 'px !important; }',
+          '.ideFooter #idFooterUserInput { font-size: ' + termSize + 'px !important; height: ' + (termSize + 8) + 'px !important; }',
+          '.ideFooter #idFooterSendBtn { font-size: ' + Math.max(11, Math.round(termSize * 0.85)) + 'px !important; height: ' + (termSize + 8) + 'px !important; }',
+          '.ideFooter .ideOutput { top: 32px !important; bottom: ' + (termSize + 14) + 'px !important; }'
+        ].join('\n');
+
+        if (!styleEl) {
+          styleEl = document.createElement('style');
+          styleEl.id = 'cobo-dynamic-presentation-fonts';
+          document.head.appendChild(styleEl);
+        }
+        styleEl.textContent = cssRules;
       };
 
       /**
@@ -1171,6 +1227,7 @@ app.controller('IdeCtrl',
         var newSize = current + delta;
         if (newSize >= 11 && newSize <= 32) {
           $scope.teachingMode.watchFontSize = newSize;
+          $scope.applyPresentationFonts();
         }
       };
 
@@ -1182,6 +1239,7 @@ app.controller('IdeCtrl',
         var newSize = current + delta;
         if (newSize >= 11 && newSize <= 32) {
           $scope.teachingMode.terminalFontSize = newSize;
+          $scope.applyPresentationFonts();
         }
       };
 
@@ -1490,6 +1548,10 @@ app.controller('IdeCtrl',
       window.addEventListener('keydown', handleDebugKeydown);
       $scope.$on('$destroy', function() {
         window.removeEventListener('keydown', handleDebugKeydown);
+        var dynamicStyle = document.getElementById('cobo-dynamic-presentation-fonts');
+        if (dynamicStyle && dynamicStyle.parentNode) {
+          dynamicStyle.parentNode.removeChild(dynamicStyle);
+        }
       });
 
 

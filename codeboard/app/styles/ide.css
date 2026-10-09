@@ -260,7 +260,7 @@
    ========================================================================== */
 
 .cobo-presentation-watch {
-  font-size: var(--cobo-watch-font-base, 16px) !important;
+  font-size: var(--cobo-watch-font-base, 16px);
 }
 
 .cobo-presentation-watch .ideWatchHeader {
@@ -395,16 +395,16 @@
    ========================================================================== */
 
 .cobo-presentation-terminal {
-  font-size: var(--cobo-terminal-font-base, 16px) !important;
+  font-size: var(--cobo-terminal-font-base, 16px);
 }
 
 .cobo-presentation-terminal .ideOutputText {
-  font-size: var(--cobo-terminal-font-base, 1em) !important;
-  line-height: 1.45 !important;
+  font-size: var(--cobo-terminal-font-base, 1em);
+  line-height: 1.45;
 }
 
 .cobo-presentation-terminal .ideOutput {
-  font-size: var(--cobo-terminal-font-base, 1em) !important;
+  font-size: var(--cobo-terminal-font-base, 1em);
   top: 32px !important;
   bottom: 2.3em !important;
 }
