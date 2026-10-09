@@ -247,7 +247,7 @@ app.controller('IdeCtrl',
        * @param {string} aStartUrl - the Url to start the Mantra container
        * @param {boolean} [aRenderAsHtmlOutput=false] - should the output be rendered as HTML
        */
-      var displayWSOutputStream = function(aStreamUrl, aStartUrl, aRenderAsHtmlOutput) {
+      var displayWSOutputStream = function(aStreamUrl, aStartUrl, aRenderAsHtmlOutput, aIsDebugWatch) {
 
         // counter for the number of messages added to the output (1 on every WS send event)
         var numOfMessages = 0;
@@ -258,9 +258,34 @@ app.controller('IdeCtrl',
         // if the language doesn't require compilation, e.g. Python, enable the html rendering of the output
         var lRenderOutputAsHTML = aRenderAsHtmlOutput || !($scope.isCompilationNeeded());
 
+        // buffer for accumulating raw stream when debugging to extract watch payload
+        var rawStreamBuffer = '';
+
         // clear the output
         setOutput('', lRenderOutputAsHTML);
 
+        var _extractWatchData = function(buffer) {
+          try {
+            var startTag = '<<<COBO_WATCH_DATA_START>>>';
+            var endTag = '<<<COBO_WATCH_DATA_END>>>';
+            var startIdx = buffer.indexOf(startTag);
+            var endIdx = buffer.indexOf(endTag);
+            if (startIdx !== -1 && endIdx !== -1 && endIdx > startIdx) {
+              var jsonStr = buffer.substring(startIdx + startTag.length, endIdx).trim();
+              var parsed = JSON.parse(jsonStr);
+              $scope.watchVariables = parsed.variables || [];
+              $scope.watchStatus = 'done';
+              // Automatically switch to watch tab
+              $scope.activeBottomTab = 'watch';
+              $scope.$applyAsync();
+              return true;
+            }
+          } catch (e) {
+            $log.error('Error parsing watch data:', e);
+            $scope.watchStatus = 'error';
+          }
+          return false;
+        };
 
         var onWSOpenCallback = function () {
 
@@ -285,27 +310,62 @@ app.controller('IdeCtrl',
         // Function to handle the event of the WS receiving data
         var onWSDataHandler = function(aNewlyReceivedData) {
 
+          if (aIsDebugWatch) {
+            rawStreamBuffer += aNewlyReceivedData;
+            var startTag = '<<<COBO_WATCH_DATA_START>>>';
+            var endTag = '<<<COBO_WATCH_DATA_END>>>';
+
+            var sIdx = aNewlyReceivedData.indexOf(startTag);
+            if (sIdx !== -1) {
+              var textBefore = aNewlyReceivedData.substring(0, sIdx);
+              if (textBefore.length > 0) {
+                addToOutput(textBefore, lRenderOutputAsHTML);
+                numOfMessages += 1;
+              }
+              if (rawStreamBuffer.indexOf(endTag) !== -1) {
+                _extractWatchData(rawStreamBuffer);
+              }
+              return;
+            } else if (rawStreamBuffer.indexOf(startTag) !== -1) {
+              if (rawStreamBuffer.indexOf(endTag) !== -1) {
+                _extractWatchData(rawStreamBuffer);
+              }
+              return;
+            }
+          }
+
           var outputLength = addToOutput(aNewlyReceivedData, lRenderOutputAsHTML);
 
           // account for the number of messages
           numOfMessages += 1;
-          //if(numOfMessages > maxNumOfMessages) {
           if(outputLength > maxNumOfMessageCharacters) {
             addToOutput("\n\nYour program output has more than " + maxNumOfMessageCharacters + " characters. That's quite a lot.\n" +
               'For this reason, Codeboard has terminated your program.\n\n', lRenderOutputAsHTML);
 
             WebsocketSrv.close(true);
           }
-        }
+        };
 
         // Function to handle the event of the WS closing
         var onWSCloseCallback = function(aHadError) {
+          if (aIsDebugWatch) {
+            _extractWatchData(rawStreamBuffer);
+            if ($scope.watchStatus === 'running') {
+              $scope.watchStatus = 'done';
+            }
+          }
+
           // if no message was added via WS, we set a message that the action completed
-          if(numOfMessages === 0) {
+          if(numOfMessages === 0 && !aIsDebugWatch) {
             if (aHadError) {
               addToOutput('--Session ended: Connection to execution server failed or was lost.--', false);
             } else {
               addToOutput('--Session ended without output.--', false);
+            }
+          } else if (aIsDebugWatch) {
+            var vCount = ($scope.watchVariables && $scope.watchVariables.length) || 0;
+            if (numOfMessages === 0 && !aHadError) {
+              addToOutput('-- Program executed in Debug / Watch Mode. (' + vCount + ' variable' + (vCount === 1 ? '' : 's') + ' captured - see Variables Watch tab) --\n', false);
             }
           }
 
@@ -316,12 +376,6 @@ app.controller('IdeCtrl',
 
           setEnabledActions(1,1,1,1,1);
         };
-
-        // TODO stopAction: make a callback function or onOpen which makes the http startUrl call
-        // the startUrl call should return the stopUrl
-        // we could then broadcast a msg: stoppableActionAvailable
-        // with that message, the stopBtn appears
-        //
 
         WebsocketSrv.connect(aStreamUrl, onWSOpenCallback, onWSDataHandler, onWSCloseCallback);
       };
@@ -408,19 +462,25 @@ app.controller('IdeCtrl',
        * Function that executes a compilation of the current project.
        * @param runCleanCompile if true, a clean-compilation will be requested
        */
-      var compileProject = function (runCleanCompile) {
+      var compileProject = function (runCleanCompile, isDebugWatch) {
 
         // make sure we saved the content before compiling
         saveCurrentlyDisplayedContent();
 
         // remove previous compilation results
-        setOutput('Waiting for results...', false);
+        if (isDebugWatch) {
+          setOutput('Running with Debug & Variables Watch...\n', false);
+          $scope.watchStatus = 'running';
+          $scope.watchVariables = [];
+        } else {
+          setOutput('Waiting for results...', false);
+        }
 
         // disable all actions till the compile request is completed
         setEnabledActions(0,0,0,0,0);
 
         // the factory makes the call to the server, returns a promise
-        var promise = ProjectFactory.compileProject(runCleanCompile);
+        var promise = ProjectFactory.compileProject(runCleanCompile, isDebugWatch);
 
         // handler for when the promise is resolved
         promise.then(
@@ -430,13 +490,16 @@ app.controller('IdeCtrl',
             ideState.stopUrl = data.stopUrl;
 
             // the success case gives us a url to the Mantra WebSocket and a url how to start the container
-            displayWSOutputStream(data.streamUrl, data.startUrl);
+            displayWSOutputStream(data.streamUrl, data.startUrl, !($scope.isCompilationNeeded()), isDebugWatch);
           },
           function (reason) {
             // the error callback
             $log.debug('Error while trying to run your program. The server responded:\n' + reason);
 
             setOutput('Error while trying to run your program. The server responded:\n' + reason, false);
+            if (isDebugWatch) {
+              $scope.watchStatus = 'error';
+            }
 
             // disable the action to send another compile request
             setEnabledActions(1,0,0,1,0);
@@ -683,6 +746,209 @@ app.controller('IdeCtrl',
       };
 
 
+      /** Settings for Teaching Mode (Lecture / Presentation and Student Preview) */
+      $scope.teachingMode = {
+        isPresentation: false,
+        isStudentPreview: false,
+        isReadOnly: false,
+        previousFontSize: '12px',
+        presentationFontSize: 18
+      };
+
+      /**
+       * Toggles Lecture / Presentation Mode.
+       * Expands editor view, enlarges font size, and collapses tree view pane.
+       */
+      $scope.togglePresentationMode = function () {
+        // Enforce mutual exclusivity: exit Student Preview before entering Lecture Mode
+        if (!$scope.teachingMode.isPresentation && $scope.teachingMode.isStudentPreview) {
+          $scope.teachingMode.isStudentPreview = false;
+          $rootScope.$broadcast('teaching:studentPreviewChanged', false);
+        }
+
+        $scope.teachingMode.isPresentation = !$scope.teachingMode.isPresentation;
+        $log.debug('Teaching mode toggle: isPresentation =', $scope.teachingMode.isPresentation);
+
+        // Adjust editor font size safely
+        try {
+          if ($scope.teachingMode.isPresentation) {
+            $scope.teachingMode.previousFontSize = ($scope.aceEditorSettings && $scope.aceEditorSettings.fontSize) ? $scope.aceEditorSettings.fontSize : '12px';
+            if ($scope.ace && $scope.ace.editor && typeof $scope.ace.editor.setFontSize === 'function') {
+              $scope.ace.editor.setFontSize($scope.teachingMode.presentationFontSize + 'px');
+            }
+          } else {
+            if ($scope.ace && $scope.ace.editor && typeof $scope.ace.editor.setFontSize === 'function') {
+              $scope.ace.editor.setFontSize($scope.teachingMode.previousFontSize || '12px');
+            }
+            if ($scope.teachingMode.isReadOnly) {
+              $scope.teachingMode.isReadOnly = false;
+              if ($scope.ace && $scope.ace.editor && typeof $scope.ace.editor.setReadOnly === 'function') {
+                $scope.ace.editor.setReadOnly(false);
+              }
+            }
+          }
+        } catch (fontErr) {
+          $log.warn('Could not adjust font size:', fontErr);
+        }
+
+        // Collapse or expand tree view pane via Kendo Splitter
+        try {
+          var splitterElem = document.getElementById('ideMiddleHorizontalSplitter');
+          if (splitterElem && window.jQuery) {
+            var kSplitter = window.jQuery(splitterElem).data('kendoSplitter');
+            if (kSplitter) {
+              if ($scope.teachingMode.isPresentation) {
+                kSplitter.collapse('#ideTreeviewPartOfMiddlePart');
+              } else {
+                kSplitter.expand('#ideTreeviewPartOfMiddlePart');
+              }
+            }
+          }
+        } catch (splitErr) {
+          $log.warn('Could not toggle splitter pane:', splitErr);
+        }
+
+        // Resize editor
+        try {
+          if ($scope.ace && $scope.ace.editor && typeof $scope.ace.editor.resize === 'function') {
+            $timeout(function () {
+              try { $scope.ace.editor.resize(); } catch (e) {}
+            }, 100);
+          }
+        } catch (resizeErr) {
+          $log.warn('Could not resize editor:', resizeErr);
+        }
+      };
+
+      /**
+       * Adjusts font size up or down in Lecture Mode.
+       */
+      $scope.adjustPresentationFont = function (delta) {
+        var newSize = $scope.teachingMode.presentationFontSize + delta;
+        if (newSize >= 12 && newSize <= 36) {
+          $scope.teachingMode.presentationFontSize = newSize;
+          try {
+            if ($scope.ace && $scope.ace.editor && typeof $scope.ace.editor.setFontSize === 'function') {
+              $scope.ace.editor.setFontSize(newSize + 'px');
+            }
+          } catch (e) {
+            $log.warn('Could not set font size:', e);
+          }
+        }
+      };
+
+      /**
+       * Toggles Read-Only lock to prevent accidental typing during lectures.
+       */
+      $scope.togglePresentationReadOnly = function () {
+        $scope.teachingMode.isReadOnly = !$scope.teachingMode.isReadOnly;
+        try {
+          if ($scope.ace && $scope.ace.editor && typeof $scope.ace.editor.setReadOnly === 'function') {
+            $scope.ace.editor.setReadOnly($scope.teachingMode.isReadOnly);
+          }
+        } catch (e) {
+          $log.warn('Could not toggle read-only:', e);
+        }
+      };
+
+      /**
+       * Toggles Student Preview Mode for Project Owners.
+       */
+      $scope.togglePreviewStudent = function () {
+        // Enforce mutual exclusivity: exit Lecture Mode before entering Student Preview
+        if (!$scope.teachingMode.isStudentPreview && $scope.teachingMode.isPresentation) {
+          $scope.togglePresentationMode();
+        }
+
+        $scope.teachingMode.isStudentPreview = !$scope.teachingMode.isStudentPreview;
+        $log.debug('Teaching mode toggle: isStudentPreview =', $scope.teachingMode.isStudentPreview);
+        $rootScope.$broadcast('teaching:studentPreviewChanged', $scope.teachingMode.isStudentPreview);
+      };
+
+
+      /** Settings and state for Debug & Variables Watch Mode */
+      $scope.activeBottomTab = 'terminal'; // 'terminal' or 'watch'
+      $scope.watchVariables = [];
+      $scope.watchStatus = 'idle'; // 'idle', 'running', 'done', 'error'
+      $scope.watchFilterText = '';
+      $scope.watchTypeFilter = 'all'; // 'all', 'dataframe', 'dict', 'list'
+      $scope.selectedDataFrame = null;
+
+      $scope.setActiveBottomTab = function(tab) {
+        $scope.activeBottomTab = tab;
+      };
+
+      $scope.setWatchTypeFilter = function(filter) {
+        $scope.watchTypeFilter = filter;
+      };
+
+      $scope.clearWatchVariables = function() {
+        $scope.watchVariables = [];
+        $scope.watchStatus = 'idle';
+      };
+
+      $scope.toggleExpandVar = function(v) {
+        v.expanded = !v.expanded;
+      };
+
+      $scope.openDataFrameViewer = function(v) {
+        $scope.selectedDataFrame = v;
+      };
+
+      $scope.closeDataFrameViewer = function() {
+        $scope.selectedDataFrame = null;
+      };
+
+      $scope.trustHtml = function(html) {
+        return $sce.trustAsHtml(html || '');
+      };
+
+      $scope.getTypeBadgeClass = function(category, type) {
+        switch (category) {
+          case 'dataframe':
+          case 'series':
+            return 'label-success';
+          case 'dict':
+            return 'label-cobo-purple';
+          case 'list':
+            return 'label-info';
+          case 'primitive':
+            return 'label-warning';
+          case 'ndarray':
+            return 'label-primary';
+          default:
+            return 'label-default';
+        }
+      };
+
+      $scope.filterWatchVariable = function(v) {
+        if (!v) {
+          return false;
+        }
+        // Filter by category
+        if ($scope.watchTypeFilter !== 'all') {
+          if ($scope.watchTypeFilter === 'dataframe' && v.category !== 'dataframe' && v.category !== 'series') {
+            return false;
+          }
+          if ($scope.watchTypeFilter === 'dict' && v.category !== 'dict') {
+            return false;
+          }
+          if ($scope.watchTypeFilter === 'list' && v.category !== 'list') {
+            return false;
+          }
+        }
+        // Filter by text search
+        if ($scope.watchFilterText && $scope.watchFilterText.trim().length > 0) {
+          var query = $scope.watchFilterText.toLowerCase();
+          var nameMatch = (v.name || '').toLowerCase().indexOf(query) !== -1;
+          var typeMatch = (v.type || '').toLowerCase().indexOf(query) !== -1;
+          var summaryMatch = (v.summary || '').toLowerCase().indexOf(query) !== -1;
+          return nameMatch || typeMatch || summaryMatch;
+        }
+        return true;
+      };
+
+
       /**
        * Default settings of the editor
        */
@@ -753,6 +1019,17 @@ app.controller('IdeCtrl',
       /** Returns true if the current role is that of project 'owner' */
       $scope.currentRoleIsOwner = function() {
         return ProjectFactory.getProject().userRole === 'owner';
+      }
+
+      /** Returns true if the current role is that of project 'ta' */
+      $scope.currentRoleIsTA = function() {
+        return ProjectFactory.getProject().userRole === 'ta';
+      }
+
+      /** Returns true if the current role is staff ('owner' or 'ta') */
+      $scope.currentRoleIsStaff = function() {
+        var r = ProjectFactory.getProject().userRole;
+        return r === 'owner' || r === 'ta';
       }
 
       /** Returns true if the current role is that of project 'user' */
@@ -830,6 +1107,14 @@ app.controller('IdeCtrl',
               ideState.actionAllowsForStopping = true;
             }
             break;
+          case ('debugWatch'):
+            if(!($scope.disabledActions.compile)) {
+              $log.debug('Debug & Variables Watch requested');
+              ideState.actionAllowsForStopping = true;
+              compileProject(false, true);
+              $scope.ace.editor.focus();
+            }
+            break;
           case ('compile_clean'):
             if(!($scope.disabledActions.compile)) {
               var req = IdeMsgService.msgCompileCleanRequest();
@@ -865,6 +1150,15 @@ app.controller('IdeCtrl',
               var req = IdeMsgService.msgSubmitRequest();
               $rootScope.$broadcast(req.msg);
             }
+            break;
+          case ('toggle_presentation_mode'):
+            $scope.togglePresentationMode();
+            break;
+          case ('toggle_student_preview'):
+            $scope.togglePreviewStudent();
+            break;
+          case ('toggle_presentation_readonly'):
+            $scope.togglePresentationReadOnly();
             break;
         }
       };
@@ -1604,6 +1898,39 @@ app.controller('TreeCtrl', ['$scope', '$rootScope', '$log', 'ProjectFactory', 'I
 
 
   /**
+   * Helper function to recursively filter out hidden files for Student Preview.
+   */
+  var filterHiddenNodes = function (nodeList) {
+    var filtered = [];
+    for (var i = 0; i < nodeList.length; i++) {
+      var node = nodeList[i];
+      if (!node.isHidden) {
+        var copy = angular.copy(node);
+        if (copy.children && copy.children.length > 0) {
+          copy.children = filterHiddenNodes(copy.children);
+        }
+        filtered.push(copy);
+      }
+    }
+    return filtered;
+  };
+
+  /**
+   * Listens for the Student Preview toggle event to filter or restore hidden files.
+   */
+  $scope.$on('teaching:studentPreviewChanged', function (event, isPreview) {
+    var prj = ProjectFactory.getProject();
+    if (prj && prj.files) {
+      if (isPreview) {
+        $scope.projectNodes = filterHiddenNodes(prj.files);
+      } else {
+        $scope.projectNodes = prj.files;
+      }
+    }
+  });
+
+
+  /**
    * Listens for the event that node should be hidden.
    * If received the currently selected node will be hidden or unhidden, depending on its current status.
    */
@@ -1961,6 +2288,9 @@ app.controller('IdeFooterStatusBarCtrl', ['$scope', '$routeParams', 'UserSrv', '
   $scope.getRole = function() {
     if ($scope.currentRoleIsOwner()) {
       return 'Project owner';
+    }
+    else if ($scope.currentRoleIsTA()) {
+      return 'Teaching Assistant';
     }
     else if ($scope.currentRoleIsUser()) {
       return 'Project user';

@@ -186,6 +186,54 @@ var isOwnerElseNextRoute = function(req, res, next) {
 
 
 /**
+ * Implementation to check if the authenticated user is Owner OR TA of the project.
+ * Assumes: user is authenticated, :projectId is part of the route
+ */
+var isOwnerOrTaImpl = function(req, res, next, onFailUseNextRoute) {
+  var projectId = req.params.projectId;
+  var username = req.user ? req.user.username : null;
+
+  if (!username) {
+    if (onFailUseNextRoute) {
+      return next('route');
+    } else {
+      return res.send(401);
+    }
+  }
+
+  projectSrv.isProjectStaff(projectId, username)
+    .then(function(isStaff) {
+      if (isStaff) {
+        next();
+      } else {
+        if (onFailUseNextRoute) {
+          next('route');
+        } else {
+          res.send(401);
+        }
+      }
+    })
+    .catch(function(err) {
+      console.error('Error in isOwnerOrTaImpl:', err);
+      if (onFailUseNextRoute) {
+        next('route');
+      } else {
+        res.send(500);
+      }
+    });
+};
+
+var isOwnerOrTa = function(req, res, next) {
+  isOwnerOrTaImpl(req, res, next, false);
+};
+
+var isOwnerOrTaElseNextRoute = function(req, res, next) {
+  isOwnerOrTaImpl(req, res, next, true);
+};
+
+
+
+/**
  * Implementation to check if a given user is a user of a given project.
  * Assumes: user is authenticated, :projectid is part of the route
  */
@@ -388,6 +436,8 @@ exports.isValidProjectIdAndUserprojectIdCombo = isValidProjectIdAndUserprojectId
 exports.isSelf = isSelf;
 exports.isOwner = isOwner;
 exports.isOwnerElseNextRoute = isOwnerElseNextRoute;
+exports.isOwnerOrTa = isOwnerOrTa;
+exports.isOwnerOrTaElseNextRoute = isOwnerOrTaElseNextRoute;
 exports.isUserElseNextRoute = isUserElseNextRoute;
 exports.isOwnerOrUserElseNextRoute = isOwnerOrUserElseNextRoute;
 exports.isPublicProject = isPublicProject;

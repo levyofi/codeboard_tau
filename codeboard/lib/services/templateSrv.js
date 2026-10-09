@@ -98,11 +98,26 @@ exports.createProjectFromTemplate = function(projectname, description, language,
       return db.User.find({where: {username: usernameOfOwner}});
     })
     .then(function(user) {
-      return _newPrj.setOwnerSet([user]);
+      return _newPrj.setOwnerSet([user])
+        .then(function() {
+          // Auto-assign TAs for this instructor (Solution 1)
+          return db.InstructorTa.findAll({where: {instructorId: user.id}})
+            .then(function(instructorTas) {
+              if (instructorTas && instructorTas.length > 0) {
+                var taIds = instructorTas.map(function(it) { return it.taId; });
+                return db.User.findAll({where: {id: {in: taIds}}})
+                  .then(function(taUsers) {
+                    return _newPrj.setTaSet(taUsers);
+                  });
+              }
+            })
+            .catch(function(err) {
+              console.log('Error auto-assigning TAs in createProjectFromTemplate:', err);
+            });
+        });
     })
-    .then(function(ownerSet) {
-      // we again don't care about the returned value here
-      // just return the id of the newly created project
+    .then(function() {
+      // return the id of the newly created project
       return _newPrj.id;
     })
     .error(function(err) {

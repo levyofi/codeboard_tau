@@ -70,7 +70,7 @@ if (env == 'development') {
 
   app.use(express.static(path.join(config.root, '.tmp')));
   app.use(express.static(path.join(config.root, 'app'), {
-    maxAge: '1h'
+    maxAge: 0
   }));
 
   app.set('views', config.root + '/app/views');

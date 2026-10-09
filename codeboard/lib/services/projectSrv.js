@@ -65,12 +65,12 @@ var getProjectOwners = function(projectId) {
     {
       where: {id: projectId},
       include: [
-        {model: db.User, as: 'ownerSet', attributes: ['username']}
+        {model: db.User, as: 'ownerSet', attributes: ['username'], required: false}
       ]
     })
     .then(function(prj) {
-
       var result = [];
+      if (!prj || !prj.ownerSet) return result;
       var owners = prj.ownerSet;
 
       for(var i = 0; i < owners.length; i++) {
@@ -78,6 +78,10 @@ var getProjectOwners = function(projectId) {
       }
 
       return result;
+    })
+    .catch(function(err) {
+      console.error('Error in getProjectOwners:', err);
+      return [];
     });
 };
 
@@ -94,12 +98,12 @@ var getProjectUsers = function(projectId) {
     {
       where: {id: projectId},
       include: [
-        {model: db.User, as: 'userSet', attributes: ['username']}
+        {model: db.User, as: 'userSet', attributes: ['username'], required: false}
       ]
     })
     .then(function(prj) {
-
       var result = [];
+      if (!prj || !prj.userSet) return result;
 
       var users = prj.userSet;
       for(var i = 0; i < users.length; i++) {
@@ -107,6 +111,10 @@ var getProjectUsers = function(projectId) {
       }
 
       return result;
+    })
+    .catch(function(err) {
+      console.error('Error in getProjectUsers:', err);
+      return [];
     });
 };
 
@@ -129,6 +137,109 @@ var isProjectOwner = function(projectId, username) {
       return isOwner;
     });
 };
+
+
+/**
+ * Returns a promise that resolves to an array that contains
+ * the usernames of the TAs of the project (both direct and via InstructorTas).
+ * @param projectId the id of the project
+ * @returns a promise that resolves to an array of usernames
+ */
+var getProjectTAs = function(projectId) {
+  return db.Project
+    .find({
+      where: {id: projectId},
+      include: [
+        {model: db.User, as: 'taSet', attributes: ['username'], required: false},
+        {model: db.User, as: 'ownerSet', attributes: ['id', 'username'], required: false}
+      ]
+    })
+    .then(function(prj) {
+      if (!prj) return [];
+      var directTAs = [];
+      if (prj.taSet) {
+        for (var i = 0; i < prj.taSet.length; i++) {
+          directTAs.push(prj.taSet[i].username);
+        }
+      }
+
+      var ownerIds = [];
+      if (prj.ownerSet) {
+        for (var j = 0; j < prj.ownerSet.length; j++) {
+          ownerIds.push(prj.ownerSet[j].id);
+        }
+      }
+
+      if (ownerIds.length === 0) {
+        return directTAs;
+      }
+
+      // Check InstructorTas for auto-assigned TAs (Solution 1)
+      return db.InstructorTa.findAll({
+        where: {instructorId: {in: ownerIds}}
+      }).then(function(instructorTas) {
+        if (!instructorTas || instructorTas.length === 0) {
+          return directTAs;
+        }
+
+        var taUserIds = [];
+        for (var k = 0; k < instructorTas.length; k++) {
+          taUserIds.push(instructorTas[k].taId);
+        }
+
+        return db.User.findAll({
+          where: {id: {in: taUserIds}},
+          attributes: ['username']
+        }).then(function(taUsers) {
+          var allTAs = directTAs.slice();
+          if (taUsers) {
+            for (var m = 0; m < taUsers.length; m++) {
+              if (allTAs.indexOf(taUsers[m].username) === -1) {
+                allTAs.push(taUsers[m].username);
+              }
+            }
+          }
+          return allTAs;
+        });
+      });
+    })
+    .catch(function(err) {
+      console.error('Error in getProjectTAs:', err);
+      return [];
+    });
+};
+
+
+/**
+ * Returns a promise that resolves to true if given user is TA of given project.
+ * @param projectId the id of the project to check
+ * @param username the name of the user whom to check
+ * @returns {Promise} resolves to true if user is a TA of the project
+ */
+var isProjectTA = function(projectId, username) {
+  return getProjectTAs(projectId)
+    .then(function(taArray) {
+      return taArray.some(function(element) {
+        return element === username;
+      });
+    });
+};
+
+
+/**
+ * Returns a promise that resolves to true if given user is either Owner or TA.
+ * @param projectId the id of the project to check
+ * @param username the name of the user whom to check
+ * @returns {Promise} resolves to true if user is staff (Owner or TA)
+ */
+var isProjectStaff = function(projectId, username) {
+  return isProjectOwner(projectId, username)
+    .then(function(isOwner) {
+      if (isOwner) return true;
+      return isProjectTA(projectId, username);
+    });
+};
+
 
 
 /**
@@ -217,6 +328,28 @@ var setUsersAsOwners = function(project, listOfUserNames) {
 var setUsersAsUsers = function(project, listOfUserNames) {
   return setUsersOfProject(project, listOfUserNames, false);
 };
+
+
+/**
+ * Sets the TAs of a project to the given list of usernames.
+ * @param project the project to update
+ * @param listOfUserNames array with usernames of the TAs
+ */
+var setUsersAsTAs = function(project, listOfUserNames) {
+  return db.User
+    .findAll({where: {username: {in: listOfUserNames}}})
+    .then(function(users) {
+      if (!users) return project;
+      return project.setTaSet(users);
+    })
+    .then(function() {
+      return project;
+    })
+    .error(function(err) {
+      return err;
+    });
+};
+
 
 
 /**
@@ -599,12 +732,16 @@ var recalculateUniqueIds = function(_fileArray) {
 exports.isValidProjectId = isValidProjectId;
 exports.isPublicProject = isPublicProject;
 exports.getProjectOwners = getProjectOwners;
+exports.getProjectTAs = getProjectTAs;
 exports.getProjectUsers = getProjectUsers;
 exports.isProjectOwner = isProjectOwner;
+exports.isProjectTA = isProjectTA;
+exports.isProjectStaff = isProjectStaff;
 exports.isProjectUser = isProjectUser;
 exports.isProjectOwnerOrUser = isProjectOwnerOrUser;
 exports.setUsersOfProject = setUsersOfProject;
 exports.setUsersAsOwners = setUsersAsOwners;
+exports.setUsersAsTAs = setUsersAsTAs;
 exports.setUsersAsUsers = setUsersAsUsers;
 exports.addNewFiles = addNewFiles;
 exports.updateExistingFiles = updateExistingFiles;

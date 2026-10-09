@@ -8,6 +8,7 @@ var index = require('./controllers/index.js'),
   importCtrl = require('./controllers/importCtrl.js'),
   mw = require('./middleware.js'),
   logCtrl = require('./controllers/logCtrl.js'),
+  roleCtrl = require('./controllers/roleCtrl.js'),
   supportCtrl = require('./controllers/supportCtrl.js');
 
 
@@ -71,8 +72,8 @@ module.exports = function(app) {
   app.put('/api/projects/:projectId/settings', mw.isValidProjectId, mw.isAuth, mw.isOwner, projectCtrl.putProjectSettings);
 
   // Note: the following routes use "next('route')" in the middleware; Note: the follow-up routes don't do redundant checks for isValidProject
-  // if the project id is valid, the user is authenticated and the owner, load the full project
-  app.get('/api/projects/:projectId', mw.isValidProjectId, mw.isAuthElseNextRoute, mw.isOwnerElseNextRoute, projectCtrl.getFullProject);
+  // if the project id is valid, the user is authenticated and the owner or TA, load the full project
+  app.get('/api/projects/:projectId', mw.isValidProjectId, mw.isAuthElseNextRoute, mw.isOwnerOrTaElseNextRoute, projectCtrl.getFullProject);
   // (if the project id is valid) the user is authenticated and a user of the project, load the limited view of the project
   app.get('/api/projects/:projectId', mw.isAuthElseNextRoute, mw.isUserElseNextRoute, projectCtrl.getLimitedProject);
 
@@ -80,8 +81,8 @@ module.exports = function(app) {
   // (if the project id is valid) and the project is public, load the limited view of the project
   app.get('/api/projects/:projectId', mw.isPublicProject, projectCtrl.getLimitedProject);
 
-  // update a project (for project owners) or save a version (for project users)
-  app.put('/api/projects/:projectId', mw.isValidProjectId, mw.isAuth, mw.isOwnerElseNextRoute, projectCtrl.putProject); // current user is owner, so we modify the actual project
+  // update a project (for project owners/TAs) or save a version (for project users)
+  app.put('/api/projects/:projectId', mw.isValidProjectId, mw.isAuth, mw.isOwnerOrTaElseNextRoute, projectCtrl.putProject); // current user is owner/TA, so we modify the actual project
   app.put('/api/projects/:projectId', mw.isValidProjectId, mw.isAuth, mw.isUserElseNextRoute, projectCtrl.putProjectForUser); // current user has access rights to project, so we save a version for the user
   app.put('/api/projects/:projectId', mw.isValidProjectId, mw.isAuth, mw.isLtiUserElseNextRoute, projectCtrl.putProjectForUser); // current user has no access rights but connects via LTI which overrides the access rights
   app.put('/api/projects/:projectId', mw.isValidProjectId, mw.isAuth, mw.isPublicProject, projectCtrl.putProjectForUser); // project is public, so we can save a version for every authenticated user
@@ -90,7 +91,7 @@ module.exports = function(app) {
   app.delete('/api/projects/:projectId', mw.isValidProjectId, mw.isAuth, mw.isOwner, projectCtrl.deleteProject);
 
   // run operations on a project (e.g. compile, run, test); Note: the follow-up routes don't do redundant checks for isValidProject
-  app.post('/api/projects/:projectId', mw.isValidProjectId, mw.isAuthElseNextRoute, mw.isOwnerElseNextRoute, projectCtrl.runActionOnProject);
+  app.post('/api/projects/:projectId', mw.isValidProjectId, mw.isAuthElseNextRoute, mw.isOwnerOrTaElseNextRoute, projectCtrl.runActionOnProject);
   app.post('/api/projects/:projectId', mw.isAuthElseNextRoute, mw.isUserElseNextRoute, projectCtrl.runLimitedActionOnProject);
   app.post('/api/projects/:projectId', mw.isLtiUserElseNextRoute, projectCtrl.runLimitedActionOnProject);
   app.post('/api/projects/:projectId', mw.isPublicProject, projectCtrl.runLimitedActionOnProject);
@@ -111,17 +112,23 @@ module.exports = function(app) {
 
   /** Route to handle submissions */
 
-  app.get('/api/projects/:projectId/submissions', mw.isValidProjectId, mw.isAuth, mw.isOwner, projectCtrl.getAllSubmissions);
+  app.get('/api/projects/:projectId/submissions', mw.isValidProjectId, mw.isAuth, mw.isOwnerOrTa, projectCtrl.getAllSubmissions);
   // handle a new submission of a student solution
   app.post('/api/projects/:projectId/submissions', mw.isValidProjectId, projectCtrl.createSubmission);
   /** route for a particular submission */
-  app.get('/api/projects/:projectId/submissions/:submissionId', mw.isValidProjectIdAndSubmissionIdCombo, mw.isAuth, mw.isOwner, projectCtrl.getSubmission);
+  app.get('/api/projects/:projectId/submissions/:submissionId', mw.isValidProjectIdAndSubmissionIdCombo, mw.isAuth, mw.isOwnerOrTa, projectCtrl.getSubmission);
 
 
   /** Routes for versions of a project stored by users */
 
-  app.get('/api/projects/:projectId/userprojects', mw.isValidProjectId, mw.isAuth, mw.isOwner, projectCtrl.getAllUserProjectsForProject);
-  app.get('/api/projects/:projectId/userprojects/:userprojectId', mw.isValidProjectIdAndUserprojectIdCombo, mw.isAuth, mw.isOwner, projectCtrl.getUserProjectForProject);
+  app.get('/api/projects/:projectId/userprojects', mw.isValidProjectId, mw.isAuth, mw.isOwnerOrTa, projectCtrl.getAllUserProjectsForProject);
+  app.get('/api/projects/:projectId/userprojects/:userprojectId', mw.isValidProjectIdAndUserprojectIdCombo, mw.isAuth, mw.isOwnerOrTa, projectCtrl.getUserProjectForProject);
+
+  /** Routes related to Role Management & TA Assignment **/
+  app.get('/api/roles/users', mw.isAuth, roleCtrl.searchUsers);
+  app.get('/api/roles/projects', mw.isAuth, roleCtrl.getProjectsForRoleManagement);
+  app.post('/api/roles/assign', mw.isAuth, roleCtrl.assignRole);
+  app.post('/api/roles/instructorta', mw.isAuth, roleCtrl.toggleInstructorTa);
 
 
   /** Routes used for logging functionality */

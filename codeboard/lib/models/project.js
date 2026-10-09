@@ -52,6 +52,7 @@ module.exports = function(sequelize, DataTypes) {
       classMethods: {
         associate: function(models) {
           Project.belongsToMany(models.User, {as: 'ownerSet', through: 'ProjectsOwners'});
+          Project.belongsToMany(models.User, {as: 'taSet', through: 'ProjectsTAs'});
           Project.belongsToMany(models.User, {as: 'userSet', through: 'ProjectsUsers'});
           Project.hasMany(models.File, {as: 'fileSet'});
         }

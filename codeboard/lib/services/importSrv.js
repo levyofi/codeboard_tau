@@ -68,19 +68,34 @@ var getUserInstance = function(user) {
  * Associates a project with a user in ProjectsOwners.
  */
 var setProjectOwner = function(project, userInstance) {
-  return project.setOwnerSet([userInstance]).catch(function(err) {
-    // Fallback: direct insert into ProjectsOwners table
-    var userId = userInstance.id || (typeof userInstance === 'number' ? userInstance : null);
-    if (!userId) {
-      throw err;
-    }
-    return db.sequelize.query(
-      'INSERT IGNORE INTO `ProjectsOwners` (`UserId`, `ProjectId`, `createdAt`, `updatedAt`) VALUES (?, ?, NOW(), NOW())',
-      null,
-      { raw: true },
-      [userId, project.id]
-    );
-  });
+  var userId = userInstance.id || (typeof userInstance === 'number' ? userInstance : null);
+  return project.setOwnerSet([userInstance])
+    .catch(function(err) {
+      // Fallback: direct insert into ProjectsOwners table
+      if (!userId) {
+        throw err;
+      }
+      return db.sequelize.query(
+        'INSERT IGNORE INTO `ProjectsOwners` (`UserId`, `ProjectId`, `createdAt`, `updatedAt`) VALUES (?, ?, NOW(), NOW())',
+        null,
+        { raw: true },
+        [userId, project.id]
+      );
+    })
+    .then(function() {
+      // Auto-assign TAs for this instructor (Solution 1)
+      if (userId) {
+        return db.sequelize.query(
+          'INSERT IGNORE INTO `ProjectsTAs` (`UserId`, `ProjectId`, `createdAt`, `updatedAt`) ' +
+          'SELECT it.taId, ?, NOW(), NOW() FROM `InstructorTas` it WHERE it.instructorId = ?',
+          null,
+          { raw: true },
+          [project.id, userId]
+        ).catch(function(err) {
+          console.log('Error auto-assigning TAs in importSrv:', err);
+        });
+      }
+    });
 };
 
 /**

@@ -60,6 +60,21 @@ app.config(['$routeProvider', '$locationProvider', function ($routeProvider, $lo
         templateUrl: 'partials/passwordReset',
         controller: 'PasswordResetCtrl'
       })
+      .when('/assign-roles', {
+        templateUrl: 'partials/assignRoles',
+        controller: 'assignRolesCtrl',
+        resolve: {
+          isAuth: ['$q', 'UserSrv', function($q, UserSrv){
+            var defer = $q.defer();
+            if(UserSrv.isAuthenticated()) {
+              defer.resolve();
+            } else {
+              defer.reject({authError: true});
+            }
+            return defer.promise;
+          }]
+        }
+      })
       .when('/users', {
         // shows a list of all users
         templateUrl: 'partials/usersAll',

@@ -186,3 +186,31 @@
 #ideTreeviewPartOfMiddlePart .k-splitbar {
   background-color: #ffffff;
 }
+
+/* Variables Watch Mode styles */
+.label-cobo-purple {
+  background-color: #6f42c1 !important;
+}
+
+.cobo-df-table {
+  margin-bottom: 0 !important;
+  font-size: 12px;
+  background-color: #ffffff;
+}
+
+.cobo-df-table th {
+  background-color: #f5f5f5 !important;
+  font-weight: 600;
+  text-align: left;
+  border-bottom: 2px solid #ddd !important;
+}
+
+.cobo-df-table td {
+  font-family: monospace;
+  font-size: 11px;
+}
+
+.ideWatchPanel {
+  box-sizing: border-box;
+}
+

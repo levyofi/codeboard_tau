@@ -1,0 +1,71 @@
+services:
+  mysql:
+    image: mysql:5.7
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: codeboard_root
+      MYSQL_DATABASE: codeboard
+      MYSQL_USER: codeboard
+      MYSQL_PASSWORD: codeboard_pass
+    volumes:
+      - dev_mysql_data:/var/lib/mysql
+
+  mongo:
+    image: mongo:2.6
+    restart: unless-stopped
+    volumes:
+      - dev_mongo_data:/data/db
+
+  codeboard:
+    image: codeboard_tau-codeboard:latest
+    build: ./codeboard
+    restart: unless-stopped
+    ports:
+      - "3080:3000"
+    environment:
+      - NODE_ENV=development
+      - PORT=3000
+      - WS_HOSTNAME=${WS_HOSTNAME:-}
+    depends_on:
+      - mysql
+      - mongo
+    volumes:
+      - ./codeboard:/app
+      - /app/node_modules
+      - /app/app/bower_components
+
+  mantra:
+    image: codeboard_tau-mantra:latest
+    build: ./mantra
+    restart: unless-stopped
+    ports:
+      - "9095:9090"
+    environment:
+      - NODE_ENV=production
+      - MANTRA_PATH=/tmp/projects_dev
+      - DockerHostPort=2375
+    volumes:
+      - ./mantra:/app
+      - /app/node_modules
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /tmp/projects_dev:/tmp/projects_dev
+
+  kali:
+    image: codeboard_tau-kali:latest
+    build: ./kali
+    restart: unless-stopped
+    ports:
+      - "9096:9091"
+    environment:
+      - NODE_ENV=production
+      - KALI_PATH=/tmp/projects_dev
+      - NODE_PORT=9091
+    volumes:
+      - ./kali:/app
+      - /app/node_modules
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /tmp/projects_dev:/tmp/projects_dev
+
+volumes:
+  dev_mysql_data:
+  dev_mongo_data:

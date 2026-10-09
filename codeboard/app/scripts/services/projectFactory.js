@@ -718,9 +718,12 @@ services.factory('ProjectFactory', ['$http', '$routeParams', '$q', '$log', 'Proj
      * @param runCleanCompile if true, a clean compile will be executed, otherwise a regular compilation
      * @returns a promise that resolves when a the compilation result is received
      */
-    var compileProject = function (runCleanCompile) {
+    var compileProject = function (runCleanCompile, isDebugWatch) {
 
       var payload = getPayloadForCompilation(runCleanCompile);
+      if (isDebugWatch) {
+        payload.debugWatch = true;
+      }
 
       // create the promise that is returned
       var deferred = $q.defer();

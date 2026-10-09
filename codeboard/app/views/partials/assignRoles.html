@@ -1,0 +1,214 @@
+<div ng-include="'partials/navbar.html'"></div>
+
+<div class="container" style="margin-top: 25px; margin-bottom: 50px;">
+
+  <!-- Page Header -->
+  <div class="row">
+    <div class="col-md-12">
+      <h2><span class="glyphicon glyphicon-user"></span> Assign Roles &amp; Permissions</h2>
+      <p class="text-muted" style="font-size: 15px;">
+        Manage <strong>Owner</strong>, <strong>Teaching Assistant (TA)</strong>, and <strong>Student</strong> roles across course projects. Search by username or email to assign TA privileges or enable automatic inheritance for future exercises.
+      </p>
+      <hr>
+    </div>
+  </div>
+
+  <!-- Notification Alert -->
+  <div class="row" ng-show="alert">
+    <div class="col-md-12">
+      <div class="alert alert-{{alert.type}} alert-dismissible" role="alert">
+        <button type="button" class="close" ng-click="dismissAlert()">&times;</button>
+        {{alert.message}}
+      </div>
+    </div>
+  </div>
+
+  <!-- Section 1: User Search & Selection -->
+  <div class="row">
+    <div class="col-md-12">
+      <div class="panel panel-default">
+        <div class="panel-heading">
+          <h3 class="panel-title"><strong>Step 1: Search &amp; Select User</strong></h3>
+        </div>
+        <div class="panel-body">
+          <form ng-submit="searchUsers()" class="form-inline" style="margin-bottom: 15px;">
+            <div class="input-group" style="width: 450px;">
+              <input type="text" id="userSearchInput" class="form-control" placeholder="Search by username or email (e.g. dafna or @tau.ac.il)..." ng-model="userSearchQuery" ng-change="searchUsers()" autocomplete="off">
+              <span class="input-group-btn">
+                <button class="btn btn-primary" type="button" ng-click="searchUsers()" ng-disabled="loadingUsers">
+                  <span class="glyphicon glyphicon-search"></span> {{loadingUsers ? 'Searching...' : 'Search'}}
+                </button>
+              </span>
+            </div>
+            <span class="text-muted" style="margin-left: 10px; font-size: 13px;">(Type at least 2 characters)</span>
+          </form>
+
+          <!-- Search Results List -->
+          <div ng-show="userSearchResults.length > 0" style="margin-bottom: 15px;">
+            <label class="text-muted">Matching users (click to select):</label>
+            <div class="list-group" style="max-height: 200px; overflow-y: auto;">
+              <a href="" class="list-group-item" ng-repeat="user in userSearchResults" ng-class="{active: selectedUser.id === user.id}" ng-click="selectUser(user)">
+                <span class="badge" ng-show="user.isInstructorTa" style="background-color: #5bc0de;">Auto-TA</span>
+                <strong>{{user.username}}</strong> &mdash; {{user.email}}
+                <span ng-show="user.name" class="text-muted">({{user.name}})</span>
+              </a>
+            </div>
+          </div>
+
+          <div ng-show="userSearchQuery.length >= 2 && userSearchResults.length === 0 && !loadingUsers" class="text-warning">
+            <span class="glyphicon glyphicon-info-sign"></span> No users found matching "{{userSearchQuery}}".
+          </div>
+
+          <!-- Selected User Details Card -->
+          <div ng-show="selectedUser" style="margin-top: 15px; padding: 15px; background: #f8f9fa; border: 1px solid #e9ecef; border-radius: 4px;">
+            <div class="row">
+              <div class="col-md-7">
+                <h4 style="margin-top: 0;">
+                  Selected User: <strong>{{selectedUser.username}}</strong>
+                  <span ng-show="selectedUser.name" class="text-muted">({{selectedUser.name}})</span>
+                </h4>
+                <p style="margin-bottom: 5px;"><strong>Email:</strong> {{selectedUser.email}}</p>
+              </div>
+
+              <!-- Solution 1: Auto-Inherit Toggle -->
+              <div class="col-md-5">
+                <div class="panel panel-info" style="margin-bottom: 0;">
+                  <div class="panel-body" style="padding: 10px 15px;">
+                    <div class="checkbox" style="margin: 0;">
+                      <label style="font-weight: bold; color: #31708f;">
+                        <input type="checkbox" ng-model="selectedUser.isInstructorTa" ng-change="toggleInstructorTa()">
+                        Auto-assign as TA to all future projects
+                      </label>
+                      <p class="help-block" style="margin: 4px 0 0 0; font-size: 11px; color: #666;">
+                        Automatically grants TA access whenever you create or import new exercises.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Section 2: Projects Overview & Role Assignment -->
+  <div class="row" ng-show="selectedUser">
+    <div class="col-md-12">
+      <div class="panel panel-default">
+        <div class="panel-heading clearfix">
+          <h3 class="panel-title pull-left" style="line-height: 30px;">
+            <strong>Step 2: Assign Roles on Course Projects</strong>
+          </h3>
+          <div class="pull-right">
+            <button class="btn btn-sm btn-info" ng-click="batchAssignRole('ta')" ng-disabled="savingRole" title="Assign TA role to all selected projects">
+              <span class="glyphicon glyphicon-plus"></span> Assign TA to Selected
+            </button>
+            <button class="btn btn-sm btn-default" ng-click="batchAssignRole('student')" ng-disabled="savingRole" title="Revert selected projects to Student role">
+              <span class="glyphicon glyphicon-minus"></span> Revert to Student (Selected)
+            </button>
+          </div>
+        </div>
+
+        <div class="panel-body">
+
+          <!-- Filter & Search Controls -->
+          <div class="row" style="margin-bottom: 15px;">
+            <div class="col-md-6">
+              <div class="input-group">
+                <span class="input-group-addon"><span class="glyphicon glyphicon-filter"></span></span>
+                <input type="text" class="form-control input-sm" placeholder="Filter projects by name, ID, or language..." ng-model="projectFilterQuery">
+              </div>
+            </div>
+            <div class="col-md-6 text-right">
+              <div class="btn-group btn-group-sm" role="group">
+                <button type="button" class="btn" ng-class="roleFilter === 'all' ? 'btn-primary' : 'btn-default'" ng-click="roleFilter = 'all'">
+                  All ({{getRoleCount('all')}})
+                </button>
+                <button type="button" class="btn" ng-class="roleFilter === 'ta' ? 'btn-info' : 'btn-default'" ng-click="roleFilter = 'ta'">
+                  TA ({{getRoleCount('ta')}})
+                </button>
+                <button type="button" class="btn" ng-class="roleFilter === 'not_ta' ? 'btn-warning' : 'btn-default'" ng-click="roleFilter = 'not_ta'">
+                  Not Assigned ({{getRoleCount('not_ta')}})
+                </button>
+                <button type="button" class="btn" ng-class="roleFilter === 'owner' ? 'btn-success' : 'btn-default'" ng-click="roleFilter = 'owner'">
+                  Owner ({{getRoleCount('owner')}})
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Loading Indicator -->
+          <div ng-show="loadingProjects" class="text-center" style="padding: 30px;">
+            <span class="glyphicon glyphicon-refresh glyphicon-spin" style="font-size: 24px;"></span>
+            <p style="margin-top: 10px;">Loading projects...</p>
+          </div>
+
+          <!-- Projects Table -->
+          <div class="table-responsive" ng-hide="loadingProjects">
+            <table class="table table-hover table-striped" style="vertical-align: middle;">
+              <thead>
+                <tr>
+                  <th style="width: 40px; text-align: center;">
+                    <input type="checkbox" ng-model="selectAllChecked" ng-change="toggleSelectAll()" title="Select all projects">
+                  </th>
+                  <th style="width: 80px;">ID</th>
+                  <th>Project Name</th>
+                  <th style="width: 100px;">Language</th>
+                  <th>Owners</th>
+                  <th style="width: 160px;">Role for {{selectedUser.username}}</th>
+                  <th style="width: 160px; text-align: right;">Quick Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr ng-repeat="project in getFilteredProjects()" ng-class="{info: project.selected}">
+                  <td style="text-align: center;">
+                    <input type="checkbox" ng-model="project.selected" ng-disabled="project.isOwner">
+                  </td>
+                  <td><code>{{project.id}}</code></td>
+                  <td>
+                    <strong><a ng-href="/projects/{{project.id}}" target="_blank">{{project.projectname}}</a></strong>
+                  </td>
+                  <td><span class="label label-default">{{project.language}}</span></td>
+                  <td>
+                    <span ng-repeat="owner in project.owners" class="label label-primary" style="margin-right: 4px;">{{owner}}</span>
+                  </td>
+                  <td>
+                    <span ng-if="project.isOwner" class="label label-warning" style="font-size: 12px; padding: 4px 8px;">
+                      <span class="glyphicon glyphicon-star"></span> Owner (Creator)
+                    </span>
+                    <span ng-if="!project.isOwner && project.role === 'ta'" class="label label-info" style="font-size: 12px; padding: 4px 8px;">
+                      <span class="glyphicon glyphicon-education"></span> TA
+                      <small ng-if="project.isInstructorTa && !project.isDirectTa" title="Inherited via Instructor Auto-TA">(auto)</small>
+                    </span>
+                    <span ng-if="!project.isOwner && project.role !== 'ta'" class="label label-default" style="font-size: 12px; padding: 4px 8px;">
+                      <span class="glyphicon glyphicon-user"></span> Student (Default)
+                    </span>
+                  </td>
+                  <td style="text-align: right;">
+                    <span ng-if="project.isOwner" class="text-muted" style="font-size: 12px;">Creator</span>
+                    <button ng-if="!project.isOwner && project.role !== 'ta'" class="btn btn-xs btn-info" ng-click="setProjectRole(project, 'ta')" ng-disabled="savingRole">
+                      <span class="glyphicon glyphicon-plus"></span> Make TA
+                    </button>
+                    <button ng-if="!project.isOwner && project.role === 'ta'" class="btn btn-xs btn-default" ng-click="setProjectRole(project, 'student')" ng-disabled="savingRole">
+                      <span class="glyphicon glyphicon-remove"></span> Remove TA
+                    </button>
+                  </td>
+                </tr>
+                <tr ng-if="getFilteredProjects().length === 0">
+                  <td colspan="7" class="text-center text-muted" style="padding: 20px;">
+                    No projects found matching the current criteria.
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+        </div>
+      </div>
+    </div>
+  </div>
+
+</div>

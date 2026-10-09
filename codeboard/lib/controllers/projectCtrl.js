@@ -23,7 +23,9 @@ var db = require('../models'),
   mantraSrv = require('../services/mantraSrv.js'),
   testingSrv = require('../services/testingSrv.js'),
   toolSrv = require('../services/toolSrv.js'),
-  logSrv = require('../services/logSrv.js');
+  logSrv = require('../services/logSrv.js'),
+  fs = require('fs'),
+  path = require('path');
 
 
 /**
@@ -279,9 +281,18 @@ var getFullProject = function (req, res) {
         logSrv.addPageLog(logSrv.events.openFullProjectEvent(req));
         /* end of logging */
 
-        // set the role of the user
-        prj.dataValues.userRole = 'owner';
-        res.json(200, prj);
+        // set the role of the user (owner or ta)
+        var username = req.user ? req.user.username : null;
+        return projectSrv.isProjectOwner(prj.id, username)
+          .then(function(isOwner) {
+            prj.dataValues.userRole = isOwner ? 'owner' : 'ta';
+            res.json(200, prj);
+          })
+          .catch(function(err) {
+            console.error('Error determining role in getFullProject:', err);
+            prj.dataValues.userRole = 'owner';
+            res.json(200, prj);
+          });
       }
 
     });
@@ -731,14 +742,103 @@ var runLimitedActionOnProgram = function (req, res) {
 };
 
 
+var _injectDebugWatch = function(data) {
+  if (!data.files || !Array.isArray(data.files)) {
+    data.files = [];
+  }
+
+  var codeboardJsonFile = null;
+  var coboPathPrefix = 'Root/';
+  for (var i = 0; i < data.files.length; i++) {
+    var fn = data.files[i].filename || '';
+    if (fn.indexOf('codeboard.json') !== -1) {
+      codeboardJsonFile = data.files[i];
+      if (fn.indexOf('/Root/') !== -1) {
+        coboPathPrefix = '/Root/';
+      } else if (fn.indexOf('Root/') !== -1) {
+        coboPathPrefix = 'Root/';
+      } else {
+        coboPathPrefix = '';
+      }
+      break;
+    }
+  }
+
+  var origMain = 'main.py';
+  var configObj = {};
+  if (codeboardJsonFile && codeboardJsonFile.content) {
+    try {
+      configObj = JSON.parse(codeboardJsonFile.content);
+      if (configObj.MainFileForRunning) {
+        origMain = configObj.MainFileForRunning;
+      }
+    } catch (e) {
+      configObj = {};
+    }
+  }
+
+  configObj.TargetFileForRunning = origMain;
+  if (origMain.indexOf('./Root/') === 0) {
+    configObj.MainFileForRunning = './Root/cobo_watch.py';
+  } else if (origMain.indexOf('Root/') === 0) {
+    configObj.MainFileForRunning = 'Root/cobo_watch.py';
+  } else {
+    configObj.MainFileForRunning = 'cobo_watch.py';
+  }
+
+  if (codeboardJsonFile) {
+    codeboardJsonFile.content = JSON.stringify(configObj, null, 2);
+  } else {
+    data.files.push({
+      filename: coboPathPrefix + 'codeboard.json',
+      content: JSON.stringify(configObj, null, 2)
+    });
+  }
+
+  var coboWatchCode = '';
+  try {
+    coboWatchCode = fs.readFileSync(path.join(__dirname, '../resources/cobo_watch.py'), 'utf8');
+  } catch (err) {
+    console.error('Error reading cobo_watch.py:', err);
+  }
+
+  var watchFilename = coboPathPrefix + 'cobo_watch.py';
+  var watchFileFound = false;
+  for (var j = 0; j < data.files.length; j++) {
+    if (data.files[j].filename && data.files[j].filename.indexOf('cobo_watch.py') !== -1) {
+      data.files[j].content = coboWatchCode;
+      watchFileFound = true;
+      break;
+    }
+  }
+  if (!watchFileFound) {
+    data.files.push({
+      filename: watchFilename,
+      content: coboWatchCode
+    });
+  }
+};
+
 /**
  * Executes an action (e.g. 'compile', 'run') on a project.
  * @param req request containing the files, the action etc.
  * @param res response that will be returned to the caller
  */
 var runActionOnProject = function (req, res) {
-  // we don't have any additional files because the user should have send everything
-  _runActionOnProject(req, res);
+  var projectId = req.params.projectId;
+  if(req.body.action === 'compile' || req.body.action === 'test' || req.body.action === 'tool') {
+    projectSrv
+      .getAllHiddenFilesOfProject(projectId, false)
+      .then(function (hiddenFileSet) {
+        req.body.files = projectSrv.getCombinedFiles(hiddenFileSet, req.body.files);
+        _runActionOnProject(req, res);
+      })
+      .catch(function(err) {
+        _runActionOnProject(req, res);
+      });
+  } else {
+    _runActionOnProject(req, res);
+  }
 };
 
 /**
@@ -754,6 +854,11 @@ var _runActionOnProject = function (req, res) {
 
   // the actions that should be performed
   var action = data.action;
+
+  // inject cobo_watch if debugWatch is requested for Python
+  if (action === 'compile' && data.debugWatch && (data.language === 'Python' || data.language === 'Python-UnitTest')) {
+    _injectDebugWatch(data);
+  }
 
   // start the logs-timer to measure how long the request takes
   var start = logSrv.startTimer();
@@ -1133,7 +1238,7 @@ var _createSubmissionForCompiledProject = function (req, res) {
         userId: -1,
         ltiSessionId: -1,
         userFilesDump: JSON.stringify(data.filesInDefaultFormat),
-        hiddenFilesDump: data.userRole === 'owner' ? JSON.stringify([]) : JSON.stringify(_hiddenFileSet)
+        hiddenFilesDump: (data.userRole === 'owner' || data.userRole === 'ta') ? JSON.stringify([]) : JSON.stringify(_hiddenFileSet)
       };
 
       // log the submission
@@ -1241,7 +1346,7 @@ var _createSubmissionForTestProject = function (req, res) {
       // TODO: thereby increasing the total number of test cases run
       // TODO: this bug affects not only testing but also other compilation and running
       // TODO: it newer shows because the duplicated files get overwritten in Mantra
-      if(data.userRole !== 'owner') {
+      if(data.userRole !== 'owner' && data.userRole !== 'ta') {
         data.files = projectSrv.getCombinedFiles(hiddenFileSet, data.files);
       }
 
@@ -1267,7 +1372,7 @@ var _createSubmissionForTestProject = function (req, res) {
         userId: -1,
         ltiSessionId: -1,
         userFilesDump: JSON.stringify(data.filesInDefaultFormat),
-        hiddenFilesDump: data.userRole === 'owner' ? JSON.stringify([]) : JSON.stringify(_hiddenFileSet)
+        hiddenFilesDump: (data.userRole === 'owner' || data.userRole === 'ta') ? JSON.stringify([]) : JSON.stringify(_hiddenFileSet)
       };
 
       // log the submission
@@ -1374,7 +1479,7 @@ var _createSubmissionForDynamicProject = function (req, res) {
         userId: -1,
         ltiSessionId: -1,
         userFilesDump: JSON.stringify(data.filesInDefaultFormat),
-        hiddenFilesDump: data.userRole === 'owner' ? JSON.stringify([]) : JSON.stringify(_hiddenFileSet)
+        hiddenFilesDump: (data.userRole === 'owner' || data.userRole === 'ta') ? JSON.stringify([]) : JSON.stringify(_hiddenFileSet)
       };
 
       // log the submission
