@@ -1030,7 +1030,9 @@ app.controller('IdeCtrl',
         isStudentPreview: false,
         isReadOnly: false,
         previousFontSize: '12px',
-        presentationFontSize: 18
+        presentationFontSize: 18,
+        watchFontSize: 16,
+        terminalFontSize: 16
       };
 
       /**
@@ -1111,15 +1113,16 @@ app.controller('IdeCtrl',
       };
 
       /**
-       * Returns dynamic CSS variables for the Watch panel in Lecture / Presentation mode.
-       * Scales typography, headings, tables, and badges based on presentationFontSize.
+       * Returns dynamic CSS variables and base font-size for the Watch panel in Lecture / Presentation mode.
+       * Scales typography, headings, tables, and badges based on watchFontSize.
        */
       $scope.getWatchPresentationStyle = function() {
         if (!$scope.teachingMode || !$scope.teachingMode.isPresentation) {
           return {};
         }
-        var size = $scope.teachingMode.presentationFontSize || 18;
+        var size = $scope.teachingMode.watchFontSize || 16;
         return {
+          'font-size': size + 'px',
           '--cobo-watch-font-base': size + 'px',
           '--cobo-watch-font-lg': Math.round(size * 1.15) + 'px',
           '--cobo-watch-font-sm': Math.round(size * 0.85) + 'px',
@@ -1128,7 +1131,23 @@ app.controller('IdeCtrl',
       };
 
       /**
-       * Adjusts font size up or down in Lecture Mode.
+       * Returns dynamic CSS variables and base font-size for the Terminal Output in Lecture / Presentation mode.
+       * Scales output stream, preformatted text, HTML tables, and user input based on terminalFontSize.
+       */
+      $scope.getTerminalPresentationStyle = function() {
+        if (!$scope.teachingMode || !$scope.teachingMode.isPresentation) {
+          return {};
+        }
+        var size = $scope.teachingMode.terminalFontSize || 16;
+        return {
+          'font-size': size + 'px',
+          '--cobo-terminal-font-base': size + 'px',
+          '--cobo-terminal-font-sm': Math.max(11, Math.round(size * 0.85)) + 'px'
+        };
+      };
+
+      /**
+       * Adjusts Code Editor font size up or down in Lecture Mode.
        */
       $scope.adjustPresentationFont = function (delta) {
         var newSize = $scope.teachingMode.presentationFontSize + delta;
@@ -1141,6 +1160,28 @@ app.controller('IdeCtrl',
           } catch (e) {
             $log.warn('Could not set font size:', e);
           }
+        }
+      };
+
+      /**
+       * Adjusts Variables Watch panel font size up or down in Lecture Mode.
+       */
+      $scope.adjustWatchFontSize = function (delta) {
+        var current = $scope.teachingMode.watchFontSize || 16;
+        var newSize = current + delta;
+        if (newSize >= 11 && newSize <= 32) {
+          $scope.teachingMode.watchFontSize = newSize;
+        }
+      };
+
+      /**
+       * Adjusts Terminal Output font size up or down in Lecture Mode.
+       */
+      $scope.adjustTerminalFontSize = function (delta) {
+        var current = $scope.teachingMode.terminalFontSize || 16;
+        var newSize = current + delta;
+        if (newSize >= 11 && newSize <= 32) {
+          $scope.teachingMode.terminalFontSize = newSize;
         }
       };
 

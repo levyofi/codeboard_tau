@@ -260,7 +260,7 @@
    ========================================================================== */
 
 .cobo-presentation-watch {
-  font-size: var(--cobo-watch-font-base, 18px) !important;
+  font-size: var(--cobo-watch-font-base, 16px) !important;
 }
 
 .cobo-presentation-watch .ideWatchHeader {
@@ -268,16 +268,16 @@
 }
 
 .cobo-presentation-watch .ideWatchHeader > div:first-child {
-  font-size: var(--cobo-watch-font-lg, 21px) !important;
+  font-size: var(--cobo-watch-font-lg, 1.15em) !important;
 }
 
 .cobo-presentation-watch .ideWatchHeader .badge {
-  font-size: var(--cobo-watch-font-xs, 13px) !important;
+  font-size: var(--cobo-watch-font-xs, 0.72em) !important;
   padding: 3px 8px !important;
 }
 
 .cobo-presentation-watch .ideWatchHeader .btn {
-  font-size: var(--cobo-watch-font-sm, 15px) !important;
+  font-size: var(--cobo-watch-font-sm, 0.85em) !important;
   padding: 4px 8px !important;
 }
 
@@ -286,18 +286,18 @@
 }
 
 .cobo-presentation-watch .ideWatchToolbar .btn {
-  font-size: var(--cobo-watch-font-sm, 15px) !important;
+  font-size: var(--cobo-watch-font-sm, 0.85em) !important;
   padding: 4px 8px !important;
 }
 
 .cobo-presentation-watch .ideWatchToolbar input {
   height: auto !important;
-  font-size: var(--cobo-watch-font-sm, 15px) !important;
+  font-size: var(--cobo-watch-font-sm, 0.85em) !important;
   padding: 6px 10px !important;
 }
 
 .cobo-presentation-watch .ideWatchContent {
-  font-size: var(--cobo-watch-font-base, 18px) !important;
+  font-size: var(--cobo-watch-font-base, 1em) !important;
   padding: 10px !important;
 }
 
@@ -306,21 +306,21 @@
 }
 
 .cobo-presentation-watch .panel-heading span[style*="font-family: monospace"] {
-  font-size: var(--cobo-watch-font-base, 18px) !important;
+  font-size: var(--cobo-watch-font-base, 1em) !important;
 }
 
 .cobo-presentation-watch .panel-heading .label {
-  font-size: var(--cobo-watch-font-xs, 13px) !important;
+  font-size: var(--cobo-watch-font-xs, 0.72em) !important;
   padding: 3px 7px !important;
 }
 
 .cobo-presentation-watch .panel-heading .btn {
-  font-size: var(--cobo-watch-font-xs, 13px) !important;
+  font-size: var(--cobo-watch-font-xs, 0.72em) !important;
   padding: 3px 8px !important;
 }
 
 .cobo-presentation-watch .panel-body {
-  font-size: var(--cobo-watch-font-sm, 15px) !important;
+  font-size: var(--cobo-watch-font-sm, 0.85em) !important;
   padding: 10px 14px !important;
   line-height: 1.45 !important;
 }
@@ -330,28 +330,28 @@
 .cobo-presentation-watch .panel-body div[style*="color: #27ae60"],
 .cobo-presentation-watch .panel-body div[style*="color: #8e44ad"],
 .cobo-presentation-watch .panel-body div[style*="color: #2980b9"] {
-  font-size: var(--cobo-watch-font-sm, 15px) !important;
+  font-size: var(--cobo-watch-font-sm, 0.85em) !important;
 }
 
 .cobo-presentation-watch .panel-body div[style*="font-size: 10px"] {
-  font-size: var(--cobo-watch-font-xs, 13px) !important;
+  font-size: var(--cobo-watch-font-xs, 0.72em) !important;
 }
 
 /* DataFrame table inside presentation watch */
 .cobo-presentation-watch .cobo-df-table,
 .cobo-presentation-watch .table {
-  font-size: var(--cobo-watch-font-sm, 15px) !important;
+  font-size: var(--cobo-watch-font-sm, 0.85em) !important;
 }
 
 .cobo-presentation-watch .cobo-df-table th,
 .cobo-presentation-watch .table th {
-  font-size: var(--cobo-watch-font-sm, 15px) !important;
+  font-size: var(--cobo-watch-font-sm, 0.85em) !important;
   padding: 6px 10px !important;
 }
 
 .cobo-presentation-watch .cobo-df-table td,
 .cobo-presentation-watch .table td {
-  font-size: var(--cobo-watch-font-sm, 15px) !important;
+  font-size: var(--cobo-watch-font-sm, 0.85em) !important;
   padding: 5px 10px !important;
 }
 
@@ -363,30 +363,88 @@
 .cobo-presentation-watch .alert,
 .cobo-presentation-watch div[style*="background: #e8f4fd"],
 .cobo-presentation-watch div[style*="background: #f4faf6"] {
-  font-size: var(--cobo-watch-font-sm, 15px) !important;
+  font-size: var(--cobo-watch-font-sm, 0.85em) !important;
   padding: 10px 14px !important;
   line-height: 1.4 !important;
 }
 
 .cobo-presentation-watch div[style*="background: #e8f4fd"] .badge,
 .cobo-presentation-watch div[style*="background: #f4faf6"] .badge {
-  font-size: var(--cobo-watch-font-xs, 13px) !important;
+  font-size: var(--cobo-watch-font-xs, 0.72em) !important;
   padding: 3px 8px !important;
 }
 
 .cobo-presentation-watch div[style*="background: #e8f4fd"] span[style*="font-size: 10px"] {
-  font-size: var(--cobo-watch-font-xs, 13px) !important;
+  font-size: var(--cobo-watch-font-xs, 0.72em) !important;
 }
 
 /* Fullscreen modal in presentation mode */
 .cobo-presentation-watch [style*="max-width: 1100px"] h4 {
-  font-size: var(--cobo-watch-font-lg, 22px) !important;
+  font-size: var(--cobo-watch-font-lg, 1.25em) !important;
 }
 
 .cobo-presentation-watch [style*="max-width: 1100px"] small,
 .cobo-presentation-watch [style*="max-width: 1100px"] span,
 .cobo-presentation-watch [style*="max-width: 1100px"] div {
-  font-size: var(--cobo-watch-font-sm, 15px) !important;
+  font-size: var(--cobo-watch-font-sm, 0.9em) !important;
+}
+
+/* ==========================================================================
+   Presentation / Lecturer Mode Styles for Terminal Output
+   Scales preformatted output, HTML tables/pre, inputs and headers dynamically
+   ========================================================================== */
+
+.cobo-presentation-terminal {
+  font-size: var(--cobo-terminal-font-base, 16px) !important;
+}
+
+.cobo-presentation-terminal .ideOutputText {
+  font-size: var(--cobo-terminal-font-base, 1em) !important;
+  line-height: 1.45 !important;
+}
+
+.cobo-presentation-terminal .ideOutput {
+  font-size: var(--cobo-terminal-font-base, 1em) !important;
+  top: 32px !important;
+  bottom: 2.3em !important;
+}
+
+.cobo-presentation-terminal .ideOutput table,
+.cobo-presentation-terminal .ideOutput td,
+.cobo-presentation-terminal .ideOutput th,
+.cobo-presentation-terminal .ideOutput pre,
+.cobo-presentation-terminal .ideOutput code {
+  font-size: 1em !important;
+  line-height: 1.45 !important;
+}
+
+.cobo-presentation-terminal .ideOutput table {
+  margin-bottom: 10px !important;
+}
+
+.cobo-presentation-terminal .ideFooterHeader {
+  height: auto !important;
+  min-height: 28px !important;
+  padding: 3px 8px !important;
+}
+
+.cobo-presentation-terminal .ideFooterHeader > div:first-child {
+  font-size: var(--cobo-terminal-font-sm, 0.85em) !important;
+}
+
+.cobo-presentation-terminal .ideFooterHeader .btn {
+  font-size: var(--cobo-terminal-font-sm, 0.85em) !important;
+}
+
+.cobo-presentation-terminal #idFooterUserInput {
+  font-size: var(--cobo-terminal-font-base, 1em) !important;
+  height: 1.8em !important;
+}
+
+.cobo-presentation-terminal #idFooterSendBtn {
+  height: 1.8em !important;
+  font-size: var(--cobo-terminal-font-sm, 0.85em) !important;
+  padding: 2px 10px !important;
 }
 
 .glyphicon-spin {
