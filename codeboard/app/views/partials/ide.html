@@ -78,7 +78,8 @@
                       <li ng-class="{disabled: disabledActions.compile}"><a ng-click="navBarClick('compile_clean')" ng-show="isEiffelLanguageCompatible()">Compile (clean)</a></li>
                       <li class="divider" ng-show="isCompilationNeeded()"></li>
                       <li ng-class="{disabled: disabledActions.run}" ng-show="isCompilationNeeded() && !(hiddenActions.run)"><a ng-click="navBarClick('run')">Run</a></li>
-                      <li ng-hide="hiddenActions.stop"><a ng-click="navBarClick('stop')">Stop</a></li>
+                      <li ng-show="debugInteractiveState.active"><a ng-click="debugStop()"><span class="glyphicon glyphicon-stop" style="color: #e74c3c;"></span> Stop Debugger</a></li>
+                      <li ng-hide="hiddenActions.stop || debugInteractiveState.active"><a ng-click="navBarClick('stop')">Stop</a></li>
                       <li ng-class="{disabled: disabledActions.test}" ng-show="isTestSupported()"><a ng-click="navBarClick('test')">Test</a></li>
                       <li ng-class="{disabled: disabledActions.tool}" ng-show="isToolSupported()"><a ng-click="navBarClick('tool')">Analyze</a></li>
                       <li ng-show="uiSettings.showSubmissionBtn" class="divider"></li>
@@ -144,7 +145,7 @@
                   <button id="runButton" class="btn btn-default btn-sm" ng-show="isCompilationNeeded() && !(hiddenActions.run)" ng-disabled="disabledActions.run" ng-click="navBarClick('run')" title="Run the last compiled program">
                     <span class="glyphicon glyphicon-play-circle"></span> Run
                   </button>
-                  <button id="stopBtn" class="btn btn-default btn-sm" ng-hide="hiddenActions.stop" ng-click="navBarClick('stop')" title="Stop this program">
+                  <button id="stopBtn" class="btn btn-default btn-sm" ng-hide="hiddenActions.stop || debugInteractiveState.active" ng-click="navBarClick('stop')" title="Stop this program">
                     <span class="glyphicon glyphicon-remove-circle"></span> Stop
                   </button>
                   <button id="ideTestButton" class="btn btn-default btn-sm" ng-disabled="disabledActions.test" ng-click="navBarClick('test')" ng-show="isTestSupported()" title="Run the tests of this project">
