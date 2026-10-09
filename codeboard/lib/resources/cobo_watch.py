@@ -10,6 +10,7 @@ import json
 import types
 import traceback
 import runpy
+import base64
 
 
 class CoboJsonEncoder(json.JSONEncoder):
@@ -311,9 +312,8 @@ def main():
 
     try:
         payload = json.dumps({'variables': variables, 'count': len(variables)}, cls=CoboJsonEncoder)
-        print("\n<<<COBO_WATCH_DATA_START>>>")
-        print(payload)
-        print("<<<COBO_WATCH_DATA_END>>>")
+        b64_payload = base64.b64encode(payload.encode('utf-8')).decode('ascii')
+        sys.stdout.write(f"<<<COBO_WATCH_DATA_B64:{b64_payload}>>>\n")
         sys.stdout.flush()
     except Exception as e:
         sys.stderr.write(f"\n[COBO_WATCH_ERROR] Failed to serialize watch data: {e}\n")

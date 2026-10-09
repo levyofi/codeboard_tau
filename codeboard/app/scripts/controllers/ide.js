@@ -258,11 +258,36 @@ app.controller('IdeCtrl',
         // if the language doesn't require compilation, e.g. Python, enable the html rendering of the output
         var lRenderOutputAsHTML = aRenderAsHtmlOutput || !($scope.isCompilationNeeded());
 
-        // buffer for accumulating raw stream when debugging to extract watch payload
+        // buffer for accumulating raw stream when debugging to extract watch/debug payload
         var rawStreamBuffer = '';
 
         // clear the output
         setOutput('', lRenderOutputAsHTML);
+
+        var decodePayload = function(str) {
+          str = str.trim();
+          if (str.charAt(0) === '{' || str.charAt(0) === '[') {
+            return JSON.parse(str);
+          }
+          try {
+            if (window.TextDecoder) {
+              var binary = window.atob(str);
+              var bytes = new Uint8Array(binary.length);
+              for (var i = 0; i < binary.length; i++) {
+                bytes[i] = binary.charCodeAt(i);
+              }
+              return JSON.parse(new window.TextDecoder('utf-8').decode(bytes));
+            } else {
+              return JSON.parse(decodeURIComponent(escape(window.atob(str))));
+            }
+          } catch (e) {
+            return JSON.parse(window.atob(str));
+          }
+        };
+
+        var cleanEchoes = function(text) {
+          return text.replace(/(?:^|\r?\n)(?:next|step|continue|return|quit|break \d+|clear \d+)(?:\r?\n|$)/g, '\n').replace(/^\n+/, '');
+        };
 
         var _extractWatchData = function(buffer) {
           try {
@@ -272,7 +297,7 @@ app.controller('IdeCtrl',
             var endIdx = buffer.indexOf(endTag);
             if (startIdx !== -1 && endIdx !== -1 && endIdx > startIdx) {
               var jsonStr = buffer.substring(startIdx + startTag.length, endIdx).trim();
-              var parsed = JSON.parse(jsonStr);
+              var parsed = decodePayload(jsonStr);
               $scope.watchVariables = parsed.variables || [];
               $scope.watchStatus = 'done';
               $scope.expandWatchPanel();
@@ -312,83 +337,219 @@ app.controller('IdeCtrl',
           if (aIsDebugInteractive) {
             rawStreamBuffer += aNewlyReceivedData;
 
-            // Check for pause events
-            var pauseTag = '<<<COBO_DEBUG_PAUSED:';
-            var pIdx = rawStreamBuffer.indexOf(pauseTag);
-            while (pIdx !== -1) {
-              var pEnd = rawStreamBuffer.indexOf('>>>', pIdx);
-              if (pEnd !== -1) {
-                var jsonStr = rawStreamBuffer.substring(pIdx + pauseTag.length, pEnd).trim();
-                try {
-                  var pData = JSON.parse(jsonStr);
-                  $scope.debugInteractiveState.active = true;
-                  $scope.debugInteractiveState.paused = true;
-                  $scope.debugInteractiveState.line = pData.line;
-                  $scope.debugInteractiveState.file = pData.file;
-                  $scope.watchVariables = pData.variables || [];
-                  $scope.watchStatus = 'paused';
-                  $scope.setActiveExecutionLine(pData.line);
-                  $scope.expandWatchPanel();
-                  $scope.$applyAsync();
-                } catch (err) {
-                  $log.error('Error parsing debug paused data:', err);
+            var TAG_START_PREFIX = '<<<COBO_DEBUG_';
+            var TAG_CLOSE = '>>>';
+
+            while (rawStreamBuffer.length > 0) {
+              var tagStartIdx = rawStreamBuffer.indexOf(TAG_START_PREFIX);
+
+              if (tagStartIdx !== -1) {
+                // There is a debug tag starting at tagStartIdx.
+                // Flush everything BEFORE tagStartIdx as user console output:
+                if (tagStartIdx > 0) {
+                  var userOutput = rawStreamBuffer.substring(0, tagStartIdx);
+                  userOutput = cleanEchoes(userOutput);
+                  if (userOutput.length > 0) {
+                    addToOutput(userOutput, lRenderOutputAsHTML);
+                    numOfMessages += 1;
+                  }
                 }
-                rawStreamBuffer = rawStreamBuffer.substring(0, pIdx) + rawStreamBuffer.substring(pEnd + 3);
-                pIdx = rawStreamBuffer.indexOf(pauseTag);
+
+                // Advance rawStreamBuffer to start directly with the tag
+                rawStreamBuffer = rawStreamBuffer.substring(tagStartIdx);
+
+                // Check if the closing >>> has arrived
+                var tagEndIdx = rawStreamBuffer.indexOf(TAG_CLOSE);
+                if (tagEndIdx !== -1) {
+                  // The tag is complete!
+                  var fullTag = rawStreamBuffer.substring(0, tagEndIdx + TAG_CLOSE.length);
+                  var endOffset = tagEndIdx + TAG_CLOSE.length;
+                  if (rawStreamBuffer.substr(endOffset, 2) === '\r\n') {
+                    endOffset += 2;
+                  } else if (rawStreamBuffer.charAt(endOffset) === '\n') {
+                    endOffset += 1;
+                  }
+                  rawStreamBuffer = rawStreamBuffer.substring(endOffset);
+
+                  // Process tag
+                  if (fullTag.indexOf('<<<COBO_DEBUG_PAUSED_B64:') === 0) {
+                    var b64Data = fullTag.substring('<<<COBO_DEBUG_PAUSED_B64:'.length, fullTag.length - TAG_CLOSE.length);
+                    try {
+                      var pData = decodePayload(b64Data);
+                      $scope.debugInteractiveState.active = true;
+                      $scope.debugInteractiveState.paused = true;
+                      $scope.debugInteractiveState.line = pData.line;
+                      $scope.debugInteractiveState.file = pData.file;
+                      $scope.watchVariables = pData.variables || [];
+                      $scope.watchStatus = 'paused';
+                      $scope.setActiveExecutionLine(pData.line);
+                      $scope.expandWatchPanel();
+                      $scope.$applyAsync();
+                    } catch (err) {
+                      $log.error('Error parsing debug paused data (b64):', err);
+                    }
+                  } else if (fullTag.indexOf('<<<COBO_DEBUG_PAUSED:') === 0) {
+                    var jsonStr = fullTag.substring('<<<COBO_DEBUG_PAUSED:'.length, fullTag.length - TAG_CLOSE.length);
+                    try {
+                      var pData = decodePayload(jsonStr);
+                      $scope.debugInteractiveState.active = true;
+                      $scope.debugInteractiveState.paused = true;
+                      $scope.debugInteractiveState.line = pData.line;
+                      $scope.debugInteractiveState.file = pData.file;
+                      $scope.watchVariables = pData.variables || [];
+                      $scope.watchStatus = 'paused';
+                      $scope.setActiveExecutionLine(pData.line);
+                      $scope.expandWatchPanel();
+                      $scope.$applyAsync();
+                    } catch (err) {
+                      $log.error('Error parsing debug paused data (plain):', err);
+                    }
+                  } else if (fullTag.indexOf('<<<COBO_DEBUG_FINISHED:') === 0) {
+                    $scope.debugInteractiveState.active = false;
+                    $scope.debugInteractiveState.paused = false;
+                    $scope.watchStatus = 'done';
+                    $scope.clearActiveExecutionLine();
+                    $scope.$applyAsync();
+                  } else if (fullTag.indexOf('<<<COBO_DEBUG_INFO:') === 0) {
+                    // Internal debug info (e.g. breakpoint acknowledged)
+                  }
+                  // Continue while loop to process remainder of rawStreamBuffer
+                } else {
+                  // Incomplete tag! Awaiting more chunks over WebSocket.
+                  // DO NOT output anything to console, keep waiting!
+                  break;
+                }
               } else {
+                // No tag start currently in buffer.
+                // Check if buffer ends with an incomplete prefix of TAG_START_PREFIX
+                var potLen = 0;
+                var maxCheck = Math.min(rawStreamBuffer.length, TAG_START_PREFIX.length - 1);
+                for (var len = maxCheck; len > 0; len--) {
+                  if (TAG_START_PREFIX.indexOf(rawStreamBuffer.slice(-len)) === 0) {
+                    potLen = len;
+                    break;
+                  }
+                }
+
+                var toFlush = '';
+                if (potLen > 0) {
+                  toFlush = rawStreamBuffer.slice(0, -potLen);
+                  rawStreamBuffer = rawStreamBuffer.slice(-potLen);
+                } else {
+                  toFlush = rawStreamBuffer;
+                  rawStreamBuffer = '';
+                }
+
+                if (toFlush.length > 0) {
+                  toFlush = cleanEchoes(toFlush);
+                  if (toFlush.length > 0) {
+                    addToOutput(toFlush, lRenderOutputAsHTML);
+                    numOfMessages += 1;
+                  }
+                }
                 break;
               }
-            }
-
-            // Check for finish events
-            var finishTag = '<<<COBO_DEBUG_FINISHED:';
-            var fIdx = rawStreamBuffer.indexOf(finishTag);
-            if (fIdx !== -1) {
-              var fEnd = rawStreamBuffer.indexOf('>>>', fIdx);
-              if (fEnd !== -1) {
-                $scope.debugInteractiveState.active = false;
-                $scope.debugInteractiveState.paused = false;
-                $scope.watchStatus = 'done';
-                $scope.clearActiveExecutionLine();
-                $scope.$applyAsync();
-                rawStreamBuffer = rawStreamBuffer.substring(0, fIdx) + rawStreamBuffer.substring(fEnd + 3);
-              }
-            }
-
-            // Filter out delimiter tags and command echoes before console display
-            var cleanedChunk = aNewlyReceivedData
-              .replace(/<<<COBO_DEBUG_[^>]+>>>/g, '')
-              .replace(/^(next|step|continue|return|quit)\r?\n/gm, '');
-
-            if (cleanedChunk.length > 0) {
-              addToOutput(cleanedChunk, lRenderOutputAsHTML);
-              numOfMessages += 1;
             }
             return;
           }
 
           if (aIsDebugWatch) {
             rawStreamBuffer += aNewlyReceivedData;
-            var startTag = '<<<COBO_WATCH_DATA_START>>>';
-            var endTag = '<<<COBO_WATCH_DATA_END>>>';
 
-            var sIdx = aNewlyReceivedData.indexOf(startTag);
-            if (sIdx !== -1) {
-              var textBefore = aNewlyReceivedData.substring(0, sIdx);
-              if (textBefore.length > 0) {
-                addToOutput(textBefore, lRenderOutputAsHTML);
-                numOfMessages += 1;
+            var WATCH_B64_PREFIX = '<<<COBO_WATCH_DATA_B64:';
+            var WATCH_START = '<<<COBO_WATCH_DATA_START>>>';
+            var WATCH_END = '<<<COBO_WATCH_DATA_END>>>';
+
+            while (rawStreamBuffer.length > 0) {
+              var b64Idx = rawStreamBuffer.indexOf(WATCH_B64_PREFIX);
+              if (b64Idx !== -1) {
+                if (b64Idx > 0) {
+                  var preText = rawStreamBuffer.substring(0, b64Idx);
+                  if (preText.length > 0) {
+                    addToOutput(preText, lRenderOutputAsHTML);
+                    numOfMessages += 1;
+                  }
+                }
+                rawStreamBuffer = rawStreamBuffer.substring(b64Idx);
+                var closeIdx = rawStreamBuffer.indexOf('>>>');
+                if (closeIdx !== -1) {
+                  var b64Content = rawStreamBuffer.substring(WATCH_B64_PREFIX.length, closeIdx);
+                  var endOffB64 = closeIdx + 3;
+                  if (rawStreamBuffer.substr(endOffB64, 2) === '\r\n') endOffB64 += 2;
+                  else if (rawStreamBuffer.charAt(endOffB64) === '\n') endOffB64 += 1;
+                  rawStreamBuffer = rawStreamBuffer.substring(endOffB64);
+                  try {
+                    var parsedData = decodePayload(b64Content);
+                    $scope.watchVariables = parsedData.variables || [];
+                    $scope.watchStatus = 'done';
+                    $scope.expandWatchPanel();
+                    $scope.$applyAsync();
+                  } catch (e) {
+                    $log.error('Error parsing watch data (b64):', e);
+                    $scope.watchStatus = 'error';
+                  }
+                } else {
+                  break; // Incomplete, wait for more chunks
+                }
+              } else {
+                // Check legacy start tag
+                var sIdx = rawStreamBuffer.indexOf(WATCH_START);
+                if (sIdx !== -1) {
+                  if (sIdx > 0) {
+                    var textBefore = rawStreamBuffer.substring(0, sIdx);
+                    if (textBefore.length > 0) {
+                      addToOutput(textBefore, lRenderOutputAsHTML);
+                      numOfMessages += 1;
+                    }
+                  }
+                  rawStreamBuffer = rawStreamBuffer.substring(sIdx);
+                  var eIdx = rawStreamBuffer.indexOf(WATCH_END);
+                  if (eIdx !== -1) {
+                    var legacyStr = rawStreamBuffer.substring(WATCH_START.length, eIdx).trim();
+                    var endOffLeg = eIdx + WATCH_END.length;
+                    if (rawStreamBuffer.substr(endOffLeg, 2) === '\r\n') endOffLeg += 2;
+                    else if (rawStreamBuffer.charAt(endOffLeg) === '\n') endOffLeg += 1;
+                    rawStreamBuffer = rawStreamBuffer.substring(endOffLeg);
+                    try {
+                      var p = decodePayload(legacyStr);
+                      $scope.watchVariables = p.variables || [];
+                      $scope.watchStatus = 'done';
+                      $scope.expandWatchPanel();
+                      $scope.$applyAsync();
+                    } catch (e) {
+                      $log.error('Error parsing watch data (legacy):', e);
+                      $scope.watchStatus = 'error';
+                    }
+                  } else {
+                    break;
+                  }
+                } else {
+                  // Check potential prefix
+                  var potLenW = 0;
+                  var maxW = Math.min(rawStreamBuffer.length, WATCH_B64_PREFIX.length - 1);
+                  for (var lw = maxW; lw > 0; lw--) {
+                    if (WATCH_B64_PREFIX.indexOf(rawStreamBuffer.slice(-lw)) === 0 || WATCH_START.indexOf(rawStreamBuffer.slice(-lw)) === 0) {
+                      potLenW = lw;
+                      break;
+                    }
+                  }
+                  var toFlushW = '';
+                  if (potLenW > 0) {
+                    toFlushW = rawStreamBuffer.slice(0, -potLenW);
+                    rawStreamBuffer = rawStreamBuffer.slice(-potLenW);
+                  } else {
+                    toFlushW = rawStreamBuffer;
+                    rawStreamBuffer = '';
+                  }
+                  if (toFlushW.length > 0) {
+                    addToOutput(toFlushW, lRenderOutputAsHTML);
+                    numOfMessages += 1;
+                  }
+                  break;
+                }
               }
-              if (rawStreamBuffer.indexOf(endTag) !== -1) {
-                _extractWatchData(rawStreamBuffer);
-              }
-              return;
-            } else if (rawStreamBuffer.indexOf(startTag) !== -1) {
-              if (rawStreamBuffer.indexOf(endTag) !== -1) {
-                _extractWatchData(rawStreamBuffer);
-              }
-              return;
             }
+            return;
           }
 
           var outputLength = addToOutput(aNewlyReceivedData, lRenderOutputAsHTML);
@@ -406,6 +567,16 @@ app.controller('IdeCtrl',
         // Function to handle the event of the WS closing
         var onWSCloseCallback = function(aHadError) {
           if (aIsDebugInteractive) {
+            // Flush any remaining non-tag output
+            if (rawStreamBuffer.length > 0 && rawStreamBuffer.indexOf('<<<COBO_DEBUG_') === -1) {
+              var rem = cleanEchoes(rawStreamBuffer);
+              if (rem.length > 0) {
+                addToOutput(rem, lRenderOutputAsHTML);
+                numOfMessages += 1;
+              }
+            }
+            rawStreamBuffer = '';
+
             $scope.debugInteractiveState.active = false;
             $scope.debugInteractiveState.paused = false;
             $scope.clearActiveExecutionLine();
@@ -416,7 +587,11 @@ app.controller('IdeCtrl',
           }
 
           if (aIsDebugWatch) {
-            _extractWatchData(rawStreamBuffer);
+            if (rawStreamBuffer.length > 0 && rawStreamBuffer.indexOf('<<<COBO_WATCH_') === -1) {
+              addToOutput(rawStreamBuffer, lRenderOutputAsHTML);
+              numOfMessages += 1;
+            }
+            rawStreamBuffer = '';
             if ($scope.watchStatus === 'running') {
               $scope.watchStatus = 'done';
             }

@@ -10,6 +10,7 @@ import json
 import types
 import traceback
 import bdb
+import base64
 
 
 class CoboJsonEncoder(json.JSONEncoder):
@@ -284,9 +285,10 @@ class CoboInteractiveDebugger(bdb.Bdb):
         }
 
         payload = json.dumps(pause_data, cls=CoboJsonEncoder)
+        b64_payload = base64.b64encode(payload.encode('utf-8')).decode('ascii')
         sys.stdout.flush()
         sys.stderr.flush()
-        print(f"\n<<<COBO_DEBUG_PAUSED:{payload}>>>")
+        sys.stdout.write(f"<<<COBO_DEBUG_PAUSED_B64:{b64_payload}>>>\n")
         sys.stdout.flush()
 
         # Command loop: wait for user action over stdin
@@ -321,7 +323,7 @@ class CoboInteractiveDebugger(bdb.Bdb):
                     bp = int(parts[1])
                     self.set_break(self.target_path, bp)
                     res = json.dumps({'action': 'breakpoint_added', 'line': bp, 'breakpoints': self.get_active_breakpoints()})
-                    print(f"\n<<<COBO_DEBUG_INFO:{res}>>>")
+                    sys.stdout.write(f"<<<COBO_DEBUG_INFO:{res}>>>\n")
                     sys.stdout.flush()
             elif cmd_str.startswith('clear ') or cmd_str.startswith('cl '):
                 parts = cmd_str.split()
@@ -329,7 +331,7 @@ class CoboInteractiveDebugger(bdb.Bdb):
                     bp = int(parts[1])
                     self.clear_break(self.target_path, bp)
                     res = json.dumps({'action': 'breakpoint_cleared', 'line': bp, 'breakpoints': self.get_active_breakpoints()})
-                    print(f"\n<<<COBO_DEBUG_INFO:{res}>>>")
+                    sys.stdout.write(f"<<<COBO_DEBUG_INFO:{res}>>>\n")
                     sys.stdout.flush()
 
 
@@ -414,7 +416,7 @@ def main():
     finally:
         sys.stdout.flush()
         sys.stderr.flush()
-        print("\n<<<COBO_DEBUG_FINISHED:{\"exitCode\":0}>>>")
+        sys.stdout.write("<<<COBO_DEBUG_FINISHED:{\"exitCode\":0}>>>\n")
         sys.stdout.flush()
 
 
