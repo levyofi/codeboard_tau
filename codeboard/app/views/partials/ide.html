@@ -121,9 +121,26 @@
                   <button id="compileRunBtn" class="btn btn-default btn-sm" ng-hide="isCompilationNeeded() || hiddenActions.compileDynamic" ng-disabled="disabledActions.compile" ng-click="navBarClick('compileDynamic')" title="Run this program">
                     <span class="glyphicon glyphicon-play-circle"></span> Run
                   </button>
-                  <button id="debugWatchBtn" class="btn btn-info btn-sm" ng-hide="isCompilationNeeded() || hiddenActions.compileDynamic" ng-disabled="disabledActions.compile" ng-click="navBarClick('debugWatch')" title="Run with Debug & Variables Watch (inspect lists, dicts, DataFrames)">
+                  <button id="debugWatchBtn" class="btn btn-info btn-sm" ng-hide="isCompilationNeeded() || hiddenActions.compileDynamic || debugInteractiveState.active" ng-disabled="disabledActions.compile" ng-click="navBarClick('debugWatch')" title="Run with Debug & Variables Watch (inspect lists, dicts, DataFrames)">
                     <span class="glyphicon glyphicon-eye-open"></span> Debug / Watch
                   </button>
+                  <button id="debugInteractiveBtn" class="btn btn-primary btn-sm" ng-hide="isCompilationNeeded() || hiddenActions.compileDynamic || debugInteractiveState.active" ng-disabled="disabledActions.compile" ng-click="navBarClick('debugInteractive')" title="Start interactive step-by-step debugging (click line numbers to set breakpoints)">
+                    <span class="glyphicon glyphicon-step-forward"></span> Step Debug
+                  </button>
+                  <div class="btn-group btn-group-sm" ng-show="debugInteractiveState.active" style="display: inline-flex; vertical-align: middle; margin-right: 5px;">
+                    <button class="btn btn-success btn-sm" ng-click="debugContinue()" title="Continue (F8)" ng-disabled="!debugInteractiveState.paused">
+                      <span class="glyphicon glyphicon-play"></span> Continue
+                    </button>
+                    <button class="btn btn-info btn-sm" ng-click="debugStepOver()" title="Step Over (F10)" ng-disabled="!debugInteractiveState.paused">
+                      <span class="glyphicon glyphicon-arrow-right"></span> Step Over
+                    </button>
+                    <button class="btn btn-warning btn-sm" ng-click="debugStepInto()" title="Step Into (F11)" ng-disabled="!debugInteractiveState.paused">
+                      <span class="glyphicon glyphicon-arrow-down"></span> Step Into
+                    </button>
+                    <button class="btn btn-danger btn-sm" ng-click="debugStop()" title="Stop Debugger (Shift+F5)">
+                      <span class="glyphicon glyphicon-stop"></span> Stop
+                    </button>
+                  </div>
                   <button id="toggleWatchPanelBtn" class="btn btn-default btn-sm" ng-hide="isCompilationNeeded() || hiddenActions.compileDynamic" ng-click="navBarClick('toggleWatchPanel')" title="Toggle Right Variables Watch Panel">
                     <span class="glyphicon glyphicon-th-list"></span> Watch Panel
                   </button>
@@ -292,6 +309,29 @@
 
               <!-- Scrollable Variable Content Area -->
               <div class="ideWatchContent">
+                <!-- Interactive Debugger Status Banner -->
+                <div ng-if="debugInteractiveState.active" style="background: #e8f4fd; border: 1px solid #bce8f1; border-radius: 4px; padding: 7px 10px; margin-bottom: 10px; font-size: 11px;">
+                  <div style="display: flex; justify-content: space-between; align-items: center;">
+                    <div>
+                      <strong style="color: #31708f;"><span class="glyphicon glyphicon-record" style="color: #e74c3c; font-size: 10px; vertical-align: middle;"></span> Step Debugger</strong>
+                      <span ng-if="debugInteractiveState.paused" class="label label-warning" style="margin-left: 5px;">Paused</span>
+                      <span ng-if="!debugInteractiveState.paused" class="label label-info" style="margin-left: 5px;">Running...</span>
+                    </div>
+                    <div ng-if="debugInteractiveState.line">
+                      <span class="badge" style="background: #f39c12; color: #fff; font-size: 11px;">Line {{debugInteractiveState.line}}</span>
+                    </div>
+                  </div>
+                  <div ng-if="activeBreakpointsList.length > 0" style="margin-top: 5px; color: #555; display: flex; align-items: center; justify-content: space-between;">
+                    <div>
+                      Breakpoints: <span ng-repeat="bp in activeBreakpointsList" class="badge" style="background: #e74c3c; margin-right: 2px; font-size: 10px;">{{bp}}</span>
+                    </div>
+                    <button class="btn btn-xs btn-link" ng-click="clearAllBreakpoints()" style="padding: 0; font-size: 10px; color: #888;">Clear All</button>
+                  </div>
+                  <div ng-if="!activeBreakpointsList || activeBreakpointsList.length === 0" style="margin-top: 4px; color: #777; font-size: 10px;">
+                    Tip: Click line numbers in the editor gutter to toggle breakpoints (🔴).
+                  </div>
+                </div>
+
                 <!-- Running spinner -->
                 <div ng-show="watchStatus === 'running'" class="alert alert-info" style="margin: 10px 0; padding: 10px 12px; font-size: 12px;">
                   <span class="glyphicon glyphicon-refresh glyphicon-spin"></span> <strong>Running & Inspecting...</strong>
@@ -299,15 +339,20 @@
                 </div>
 
                 <!-- Empty State -->
-                <div ng-show="watchStatus !== 'running' && (!watchVariables || watchVariables.length === 0)" style="text-align: center; color: #777; padding: 35px 15px;">
+                <div ng-show="watchStatus !== 'running' && (!watchVariables || watchVariables.length === 0)" style="text-align: center; color: #777; padding: 30px 15px;">
                   <p><span class="glyphicon glyphicon-eye-open" style="font-size: 32px; color: #bbb;"></span></p>
                   <p style="font-weight: bold; font-size: 13px; margin-bottom: 5px; color: #444;">No Variables in Watch</p>
                   <p style="font-size: 11px; color: #888; max-width: 260px; margin: 0 auto 15px auto; line-height: 1.4;">
-                    Click <strong>Debug / Watch</strong> to run your Python code and inspect DataFrames, dictionaries, lists, and primitives.
+                    Click line numbers to set breakpoints, then click <strong>Step Debug</strong> or <strong>Debug / Watch</strong> to inspect variables.
                   </p>
-                  <button class="btn btn-sm btn-info" ng-click="navBarClick('debugWatch')" ng-disabled="disabledActions.compile">
-                    <span class="glyphicon glyphicon-eye-open"></span> Debug / Watch
-                  </button>
+                  <div style="display: flex; gap: 8px; justify-content: center;">
+                    <button class="btn btn-sm btn-primary" ng-click="navBarClick('debugInteractive')" ng-disabled="disabledActions.compile">
+                      <span class="glyphicon glyphicon-step-forward"></span> Step Debug
+                    </button>
+                    <button class="btn btn-sm btn-info" ng-click="navBarClick('debugWatch')" ng-disabled="disabledActions.compile">
+                      <span class="glyphicon glyphicon-eye-open"></span> Debug / Watch
+                    </button>
+                  </div>
                 </div>
 
                 <!-- Populated Variables List -->

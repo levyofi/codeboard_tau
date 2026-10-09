@@ -782,19 +782,26 @@ var _injectDebugWatch = function(data) {
   // Record original target
   configObj.TargetFileForRunning = origMain;
 
+  var isInteractive = !!data.debugInteractive;
+  var runnerScriptName = isInteractive ? 'cobo_debug.py' : 'cobo_watch.py';
+
+  if (isInteractive) {
+    configObj.DebugInteractive = true;
+    configObj.DebugBreakpoints = Array.isArray(data.debugBreakpoints) ? data.debugBreakpoints : [];
+  }
+
   // For Python, Mantra's python.js prepends './Root/' to MainFileForRunning:
   // var cmd = 'python ./Root/' + aCodeboardConfig.MainFileForRunning;
-  // So MainFileForRunning must be 'cobo_watch.py'
   if (data.language === 'Python') {
-    configObj.MainFileForRunning = 'cobo_watch.py';
+    configObj.MainFileForRunning = runnerScriptName;
   } else {
     // For Python-UnitTest
     if (origMain.indexOf('./Root/') === 0) {
-      configObj.MainFileForRunning = './Root/cobo_watch.py';
+      configObj.MainFileForRunning = './Root/' + runnerScriptName;
     } else if (origMain.indexOf('Root/') === 0) {
-      configObj.MainFileForRunning = 'Root/cobo_watch.py';
+      configObj.MainFileForRunning = 'Root/' + runnerScriptName;
     } else {
-      configObj.MainFileForRunning = './Root/cobo_watch.py';
+      configObj.MainFileForRunning = './Root/' + runnerScriptName;
     }
   }
 
@@ -814,27 +821,27 @@ var _injectDebugWatch = function(data) {
     content: JSON.stringify(configObj, null, 2)
   });
 
-  // 3. Inject cobo_watch.py
-  var coboWatchCode = '';
+  // 3. Inject runner script (cobo_debug.py or cobo_watch.py)
+  var runnerCode = '';
   try {
-    coboWatchCode = fs.readFileSync(path.join(__dirname, '../resources/cobo_watch.py'), 'utf8');
+    runnerCode = fs.readFileSync(path.join(__dirname, '../resources/' + runnerScriptName), 'utf8');
   } catch (err) {
-    console.error('Error reading cobo_watch.py:', err);
+    console.error('Error reading ' + runnerScriptName + ':', err);
   }
 
-  var watchFilename = coboPathPrefix + 'cobo_watch.py';
-  var watchFileFound = false;
+  var runnerFilename = coboPathPrefix + runnerScriptName;
+  var runnerFileFound = false;
   for (var j = 0; j < data.files.length; j++) {
-    if (data.files[j].filename && data.files[j].filename.indexOf('cobo_watch.py') !== -1) {
-      data.files[j].content = coboWatchCode;
-      watchFileFound = true;
+    if (data.files[j].filename && data.files[j].filename.indexOf(runnerScriptName) !== -1) {
+      data.files[j].content = runnerCode;
+      runnerFileFound = true;
       break;
     }
   }
-  if (!watchFileFound) {
+  if (!runnerFileFound) {
     data.files.push({
-      filename: watchFilename,
-      content: coboWatchCode
+      filename: runnerFilename,
+      content: runnerCode
     });
   }
 };
@@ -875,9 +882,9 @@ var _runActionOnProject = function (req, res) {
   // the actions that should be performed
   var action = data.action;
 
-  // inject cobo_watch if debugWatch is requested for Python
-  if (action === 'compile' && data.debugWatch && (data.language === 'Python' || data.language === 'Python-UnitTest')) {
-    delete data.id; // force fresh run for debug watch
+  // inject cobo_watch or cobo_debug if debugWatch or debugInteractive is requested for Python
+  if (action === 'compile' && (data.debugWatch || data.debugInteractive) && (data.language === 'Python' || data.language === 'Python-UnitTest')) {
+    delete data.id; // force fresh run for debug session
     _injectDebugWatch(data);
   }
 

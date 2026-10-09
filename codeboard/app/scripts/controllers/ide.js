@@ -247,7 +247,7 @@ app.controller('IdeCtrl',
        * @param {string} aStartUrl - the Url to start the Mantra container
        * @param {boolean} [aRenderAsHtmlOutput=false] - should the output be rendered as HTML
        */
-      var displayWSOutputStream = function(aStreamUrl, aStartUrl, aRenderAsHtmlOutput, aIsDebugWatch) {
+      var displayWSOutputStream = function(aStreamUrl, aStartUrl, aRenderAsHtmlOutput, aIsDebugWatch, aIsDebugInteractive) {
 
         // counter for the number of messages added to the output (1 on every WS send event)
         var numOfMessages = 0;
@@ -309,6 +309,64 @@ app.controller('IdeCtrl',
         // Function to handle the event of the WS receiving data
         var onWSDataHandler = function(aNewlyReceivedData) {
 
+          if (aIsDebugInteractive) {
+            rawStreamBuffer += aNewlyReceivedData;
+
+            // Check for pause events
+            var pauseTag = '<<<COBO_DEBUG_PAUSED:';
+            var pIdx = rawStreamBuffer.indexOf(pauseTag);
+            while (pIdx !== -1) {
+              var pEnd = rawStreamBuffer.indexOf('>>>', pIdx);
+              if (pEnd !== -1) {
+                var jsonStr = rawStreamBuffer.substring(pIdx + pauseTag.length, pEnd).trim();
+                try {
+                  var pData = JSON.parse(jsonStr);
+                  $scope.debugInteractiveState.active = true;
+                  $scope.debugInteractiveState.paused = true;
+                  $scope.debugInteractiveState.line = pData.line;
+                  $scope.debugInteractiveState.file = pData.file;
+                  $scope.watchVariables = pData.variables || [];
+                  $scope.watchStatus = 'paused';
+                  $scope.setActiveExecutionLine(pData.line);
+                  $scope.expandWatchPanel();
+                  $scope.$applyAsync();
+                } catch (err) {
+                  $log.error('Error parsing debug paused data:', err);
+                }
+                rawStreamBuffer = rawStreamBuffer.substring(0, pIdx) + rawStreamBuffer.substring(pEnd + 3);
+                pIdx = rawStreamBuffer.indexOf(pauseTag);
+              } else {
+                break;
+              }
+            }
+
+            // Check for finish events
+            var finishTag = '<<<COBO_DEBUG_FINISHED:';
+            var fIdx = rawStreamBuffer.indexOf(finishTag);
+            if (fIdx !== -1) {
+              var fEnd = rawStreamBuffer.indexOf('>>>', fIdx);
+              if (fEnd !== -1) {
+                $scope.debugInteractiveState.active = false;
+                $scope.debugInteractiveState.paused = false;
+                $scope.watchStatus = 'done';
+                $scope.clearActiveExecutionLine();
+                $scope.$applyAsync();
+                rawStreamBuffer = rawStreamBuffer.substring(0, fIdx) + rawStreamBuffer.substring(fEnd + 3);
+              }
+            }
+
+            // Filter out delimiter tags and command echoes before console display
+            var cleanedChunk = aNewlyReceivedData
+              .replace(/<<<COBO_DEBUG_[^>]+>>>/g, '')
+              .replace(/^(next|step|continue|return|quit)\r?\n/gm, '');
+
+            if (cleanedChunk.length > 0) {
+              addToOutput(cleanedChunk, lRenderOutputAsHTML);
+              numOfMessages += 1;
+            }
+            return;
+          }
+
           if (aIsDebugWatch) {
             rawStreamBuffer += aNewlyReceivedData;
             var startTag = '<<<COBO_WATCH_DATA_START>>>';
@@ -347,6 +405,16 @@ app.controller('IdeCtrl',
 
         // Function to handle the event of the WS closing
         var onWSCloseCallback = function(aHadError) {
+          if (aIsDebugInteractive) {
+            $scope.debugInteractiveState.active = false;
+            $scope.debugInteractiveState.paused = false;
+            $scope.clearActiveExecutionLine();
+            if ($scope.watchStatus === 'running' || $scope.watchStatus === 'paused') {
+              $scope.watchStatus = 'done';
+            }
+            $scope.$applyAsync();
+          }
+
           if (aIsDebugWatch) {
             _extractWatchData(rawStreamBuffer);
             if ($scope.watchStatus === 'running') {
@@ -355,7 +423,7 @@ app.controller('IdeCtrl',
           }
 
           // if no message was added via WS, we set a message that the action completed
-          if(numOfMessages === 0 && !aIsDebugWatch) {
+          if(numOfMessages === 0 && !aIsDebugWatch && !aIsDebugInteractive) {
             if (aHadError) {
               addToOutput('--Session ended: Connection to execution server failed or was lost.--', false);
             } else {
@@ -461,13 +529,20 @@ app.controller('IdeCtrl',
        * Function that executes a compilation of the current project.
        * @param runCleanCompile if true, a clean-compilation will be requested
        */
-      var compileProject = function (runCleanCompile, isDebugWatch) {
+      var compileProject = function (runCleanCompile, isDebugWatch, isDebugInteractive, debugBreakpoints) {
 
         // make sure we saved the content before compiling
         saveCurrentlyDisplayedContent();
 
         // remove previous compilation results
-        if (isDebugWatch) {
+        if (isDebugInteractive) {
+          setOutput('Starting interactive debugger...\n', false);
+          $scope.watchStatus = 'running';
+          $scope.watchVariables = [];
+          $scope.debugInteractiveState.active = true;
+          $scope.debugInteractiveState.paused = false;
+          $scope.expandWatchPanel();
+        } else if (isDebugWatch) {
           setOutput('Running with Debug & Variables Watch...\n', false);
           $scope.watchStatus = 'running';
           $scope.watchVariables = [];
@@ -480,7 +555,7 @@ app.controller('IdeCtrl',
         setEnabledActions(0,0,0,0,0);
 
         // the factory makes the call to the server, returns a promise
-        var promise = ProjectFactory.compileProject(runCleanCompile, isDebugWatch);
+        var promise = ProjectFactory.compileProject(runCleanCompile, isDebugWatch, isDebugInteractive, debugBreakpoints);
 
         // handler for when the promise is resolved
         promise.then(
@@ -490,15 +565,18 @@ app.controller('IdeCtrl',
             ideState.stopUrl = data.stopUrl;
 
             // the success case gives us a url to the Mantra WebSocket and a url how to start the container
-            displayWSOutputStream(data.streamUrl, data.startUrl, !($scope.isCompilationNeeded()), isDebugWatch);
+            displayWSOutputStream(data.streamUrl, data.startUrl, !($scope.isCompilationNeeded()), isDebugWatch, isDebugInteractive);
           },
           function (reason) {
             // the error callback
             $log.debug('Error while trying to run your program. The server responded:\n' + reason);
 
             setOutput('Error while trying to run your program. The server responded:\n' + reason, false);
-            if (isDebugWatch) {
+            if (isDebugWatch || isDebugInteractive) {
               $scope.watchStatus = 'error';
+              $scope.debugInteractiveState.active = false;
+              $scope.debugInteractiveState.paused = false;
+              $scope.clearActiveExecutionLine();
             }
 
             // disable the action to send another compile request
@@ -715,6 +793,7 @@ app.controller('IdeCtrl',
       $scope.aceLoaded = function (aEditor) {
         // we store access to the ace instance
         $scope.ace.editor = aEditor;
+        setupAceGutterBreakpoints(aEditor);
       };
 
 
@@ -994,6 +1073,158 @@ app.controller('IdeCtrl',
         return true;
       };
 
+      // State for Live Interactive Debugging (line-by-line stepping & breakpoints)
+      $scope.debugInteractiveState = {
+        active: false,
+        paused: false,
+        line: null,
+        file: null
+      };
+
+      $scope.activeBreakpoints = {}; // map of line numbers -> boolean
+      $scope.activeBreakpointsList = [];
+
+      var currentActiveMarkerId = null;
+
+      $scope.updateActiveBreakpointsList = function() {
+        $scope.activeBreakpointsList = Object.keys($scope.activeBreakpoints).map(Number).sort(function(a, b) { return a - b; });
+      };
+
+      $scope.getCurrentBreakpoints = function() {
+        return Object.keys($scope.activeBreakpoints).map(Number).sort(function(a, b) { return a - b; });
+      };
+
+      $scope.toggleBreakpoint = function(line) {
+        if (!line || line < 1) return;
+        var row = line - 1;
+        if ($scope.ace && $scope.ace.editor) {
+          var session = $scope.ace.editor.getSession();
+          if ($scope.activeBreakpoints[line]) {
+            delete $scope.activeBreakpoints[line];
+            session.clearBreakpoint(row);
+            if ($scope.debugInteractiveState.active) {
+              WebsocketSrv.sendData('clear ' + line + '\n');
+            }
+          } else {
+            $scope.activeBreakpoints[line] = true;
+            session.setBreakpoint(row, 'cobo-gutter-breakpoint');
+            if ($scope.debugInteractiveState.active) {
+              WebsocketSrv.sendData('break ' + line + '\n');
+            }
+          }
+          $scope.updateActiveBreakpointsList();
+          $scope.$applyAsync();
+        }
+      };
+
+      $scope.clearAllBreakpoints = function() {
+        if ($scope.ace && $scope.ace.editor) {
+          var session = $scope.ace.editor.getSession();
+          Object.keys($scope.activeBreakpoints).forEach(function(l) {
+            session.clearBreakpoint(Number(l) - 1);
+            if ($scope.debugInteractiveState.active) {
+              WebsocketSrv.sendData('clear ' + l + '\n');
+            }
+          });
+        }
+        $scope.activeBreakpoints = {};
+        $scope.updateActiveBreakpointsList();
+        $scope.$applyAsync();
+      };
+
+      $scope.setActiveExecutionLine = function(line) {
+        if (!$scope.ace || !$scope.ace.editor) return;
+        var session = $scope.ace.editor.getSession();
+        if (currentActiveMarkerId !== null) {
+          session.removeMarker(currentActiveMarkerId);
+          currentActiveMarkerId = null;
+        }
+        if (line && line > 0) {
+          var row = line - 1;
+          var Range = (window.ace && window.ace.require) ? window.ace.require('ace/range').Range : null;
+          if (Range) {
+            currentActiveMarkerId = session.addMarker(new Range(row, 0, row, 1), "cobo-debug-active-line", "fullLine");
+          }
+          $scope.ace.editor.scrollToLine(line, true, true, function() {});
+        }
+      };
+
+      $scope.clearActiveExecutionLine = function() {
+        if ($scope.ace && $scope.ace.editor && currentActiveMarkerId !== null) {
+          $scope.ace.editor.getSession().removeMarker(currentActiveMarkerId);
+          currentActiveMarkerId = null;
+        }
+      };
+
+      $scope.debugStepOver = function() {
+        if (!$scope.debugInteractiveState.active || !$scope.debugInteractiveState.paused) return;
+        $scope.debugInteractiveState.paused = false;
+        WebsocketSrv.sendData('next\n');
+        $scope.$applyAsync();
+      };
+
+      $scope.debugStepInto = function() {
+        if (!$scope.debugInteractiveState.active || !$scope.debugInteractiveState.paused) return;
+        $scope.debugInteractiveState.paused = false;
+        WebsocketSrv.sendData('step\n');
+        $scope.$applyAsync();
+      };
+
+      $scope.debugContinue = function() {
+        if (!$scope.debugInteractiveState.active || !$scope.debugInteractiveState.paused) return;
+        $scope.debugInteractiveState.paused = false;
+        WebsocketSrv.sendData('continue\n');
+        $scope.$applyAsync();
+      };
+
+      $scope.debugStop = function() {
+        $scope.debugInteractiveState.active = false;
+        $scope.debugInteractiveState.paused = false;
+        $scope.clearActiveExecutionLine();
+        WebsocketSrv.sendData('quit\n');
+        $scope.navBarClick('stop');
+        $scope.$applyAsync();
+      };
+
+      var gutterListenerAttached = false;
+      var setupAceGutterBreakpoints = function(editor) {
+        if (!editor || gutterListenerAttached) return;
+        gutterListenerAttached = true;
+
+        editor.on("gutterclick", function(e) {
+          var target = e.domEvent.target;
+          if (!target || target.className.indexOf("ace_gutter-cell") === -1) return;
+          if (e.clientX > 35 + target.getBoundingClientRect().left) return;
+
+          var row = e.getDocumentPosition().row;
+          var line = row + 1;
+          $scope.toggleBreakpoint(line);
+          e.stop();
+        });
+      };
+
+      var handleDebugKeydown = function(e) {
+        if (!$scope.debugInteractiveState.active || !$scope.debugInteractiveState.paused) return;
+
+        if (e.keyCode === 119) { // F8
+          e.preventDefault();
+          $scope.debugContinue();
+        } else if (e.keyCode === 121) { // F10
+          e.preventDefault();
+          $scope.debugStepOver();
+        } else if (e.keyCode === 122) { // F11
+          e.preventDefault();
+          $scope.debugStepInto();
+        } else if (e.keyCode === 116 && e.shiftKey) { // Shift+F5
+          e.preventDefault();
+          $scope.debugStop();
+        }
+      };
+      window.addEventListener('keydown', handleDebugKeydown);
+      $scope.$on('$destroy', function() {
+        window.removeEventListener('keydown', handleDebugKeydown);
+      });
+
 
       /**
        * Default settings of the editor
@@ -1159,6 +1390,16 @@ app.controller('IdeCtrl',
               ideState.actionAllowsForStopping = true;
               $scope.expandWatchPanel();
               compileProject(false, true);
+              $scope.ace.editor.focus();
+            }
+            break;
+          case ('debugInteractive'):
+            if(!($scope.disabledActions.compile)) {
+              $log.debug('Interactive Debugging requested');
+              ideState.actionAllowsForStopping = true;
+              $scope.expandWatchPanel();
+              var bpList = $scope.getCurrentBreakpoints();
+              compileProject(false, false, true, bpList);
               $scope.ace.editor.focus();
             }
             break;

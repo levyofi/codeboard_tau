@@ -261,4 +261,46 @@
   100% { transform: rotate(359deg); }
 }
 
+/* Breakpoint marker in Ace Editor Gutter */
+.ace_gutter-cell.cobo-gutter-breakpoint {
+  position: relative !important;
+}
+
+.ace_gutter-cell.cobo-gutter-breakpoint::before {
+  content: "" !important;
+  position: absolute !important;
+  left: 4px !important;
+  top: 50% !important;
+  transform: translateY(-50%) !important;
+  width: 9px !important;
+  height: 9px !important;
+  background-color: #e74c3c !important;
+  border-radius: 50% !important;
+  box-shadow: 0 0 3px rgba(231, 76, 60, 0.9) !important;
+  z-index: 10 !important;
+  cursor: pointer;
+}
+
+/* Active Execution Line Highlight in Ace Editor */
+.cobo-debug-active-line {
+  background-color: rgba(241, 196, 15, 0.3) !important;
+  position: absolute !important;
+  z-index: 20 !important;
+  border-top: 1px solid rgba(243, 156, 18, 0.8) !important;
+  border-bottom: 1px solid rgba(243, 156, 18, 0.8) !important;
+}
+
+/* Active Line Gutter Arrow */
+.ace_gutter-cell.cobo-debug-active-gutter::after {
+  content: "➔" !important;
+  position: absolute !important;
+  right: 2px !important;
+  top: 50% !important;
+  transform: translateY(-50%) !important;
+  color: #d35400 !important;
+  font-weight: bold !important;
+  font-size: 11px !important;
+}
+
+
 

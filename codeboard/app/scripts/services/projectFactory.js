@@ -718,11 +718,15 @@ services.factory('ProjectFactory', ['$http', '$routeParams', '$q', '$log', 'Proj
      * @param runCleanCompile if true, a clean compile will be executed, otherwise a regular compilation
      * @returns a promise that resolves when a the compilation result is received
      */
-    var compileProject = function (runCleanCompile, isDebugWatch) {
+    var compileProject = function (runCleanCompile, isDebugWatch, isDebugInteractive, debugBreakpoints) {
 
       var payload = getPayloadForCompilation(runCleanCompile);
       if (isDebugWatch) {
         payload.debugWatch = true;
+      }
+      if (isDebugInteractive) {
+        payload.debugInteractive = true;
+        payload.debugBreakpoints = Array.isArray(debugBreakpoints) ? debugBreakpoints : [];
       }
 
       // create the promise that is returned
