@@ -162,11 +162,61 @@ def inspect_variable(name, val):
         }
 
 
+def setup_cobo_environment(script_dir, project_dir):
+    import builtins
+    orig_open = builtins.open
+
+    def cobo_open(file, *args, **kwargs):
+        mode = args[0] if args else kwargs.get('mode', 'r')
+        file_str = str(file) if (isinstance(file, str) or hasattr(file, '__fspath__')) else None
+        if file_str:
+            # 1. Handle write modes: redirect to writable /tmp if target is on read-only mount
+            if any(m in mode for m in ('w', 'a', '+', 'x')):
+                try:
+                    return orig_open(file, *args, **kwargs)
+                except OSError as e:
+                    if getattr(e, 'errno', None) == 30:  # Read-only file system
+                        clean_rel = file_str.replace('./Root/', '').replace('Root/', '').lstrip('/')
+                        tmp_target = os.path.join('/tmp', 'cobo_out', clean_rel)
+                        os.makedirs(os.path.dirname(tmp_target), exist_ok=True)
+                        return orig_open(tmp_target, *args, **kwargs)
+                    raise
+
+            # 2. Handle read modes: flexible candidate path resolution
+            clean_name = os.path.basename(file_str)
+            clean_rel = file_str.replace('./Root/', '').replace('Root/', '').lstrip('/')
+            candidates = [
+                file_str,
+                os.path.join(project_dir, file_str),
+                os.path.join(project_dir, 'Root', clean_rel),
+                os.path.join(script_dir, clean_rel),
+                os.path.join(script_dir, clean_name),
+                os.path.join('/tmp', 'cobo_out', clean_rel),
+                os.path.join('/tmp', 'cobo_out', clean_name),
+            ]
+            for cand in candidates:
+                if os.path.exists(cand):
+                    try:
+                        return orig_open(cand, *args, **kwargs)
+                    except Exception:
+                        pass
+
+        return orig_open(file, *args, **kwargs)
+
+    builtins.open = cobo_open
+
+
 def main():
     script_dir = os.path.dirname(os.path.abspath(__file__))
+    project_dir = os.getcwd()
+
     if script_dir not in sys.path:
         sys.path.insert(0, script_dir)
-    os.chdir(script_dir)
+    if project_dir not in sys.path:
+        sys.path.insert(0, project_dir)
+
+    # Setup flexible file opening and write redirect
+    setup_cobo_environment(script_dir, project_dir)
 
     # Determine target file to run
     target_file = 'main.py'
@@ -196,12 +246,25 @@ def main():
         else:
             traceback.print_exc(file=sys.stderr)
             sys.stderr.flush()
+            # Search traceback for the user script frame
             tb = e.__traceback__
-            while tb and tb.tb_next:
-                tb = tb.tb_next
-            if tb:
-                crash_vars = dict(tb.tb_frame.f_globals)
-                crash_vars.update(tb.tb_frame.f_locals)
+            target_frame = None
+            curr = tb
+            while curr:
+                co_file = curr.tb_frame.f_code.co_filename
+                if os.path.abspath(co_file) == os.path.abspath(target_path) or os.path.basename(co_file) == os.path.basename(target_path):
+                    target_frame = curr.tb_frame
+                curr = curr.tb_next
+            if target_frame:
+                crash_vars = dict(target_frame.f_globals)
+                crash_vars.update(target_frame.f_locals)
+                captured_scope = crash_vars
+            elif tb:
+                last_tb = tb
+                while last_tb.tb_next:
+                    last_tb = last_tb.tb_next
+                crash_vars = dict(last_tb.tb_frame.f_globals)
+                crash_vars.update(last_tb.tb_frame.f_locals)
                 captured_scope = crash_vars
 
     # Filter and inspect variables
@@ -211,7 +274,8 @@ def main():
         '__annotations__', '__builtins__', '__file__', '__cached__',
         'sys', 'os', 'json', 'types', 'traceback', 'runpy',
         'CoboJsonEncoder', 'inspect_variable', 'main', 'target_path',
-        'target_file', 'target_clean', 'cobo_json_path', 'script_dir'
+        'target_file', 'target_clean', 'cobo_json_path', 'script_dir',
+        'project_dir', 'setup_cobo_environment', 'cobo_open', 'orig_open'
     }
 
     for var_name, var_val in captured_scope.items():

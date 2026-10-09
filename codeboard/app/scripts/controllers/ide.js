@@ -472,6 +472,7 @@ app.controller('IdeCtrl',
           setOutput('Running with Debug & Variables Watch...\n', false);
           $scope.watchStatus = 'running';
           $scope.watchVariables = [];
+          $scope.activeBottomTab = 'watch';
         } else {
           setOutput('Waiting for results...', false);
         }
