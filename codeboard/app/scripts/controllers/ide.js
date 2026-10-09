@@ -1077,10 +1077,20 @@ app.controller('IdeCtrl',
             if (kSplitter) {
               if ($scope.teachingMode.isPresentation) {
                 kSplitter.collapse('#ideTreeviewPartOfMiddlePart');
-                kSplitter.collapse('#ideWatchPartOfMiddlePart');
+                try {
+                  var watchPane = window.jQuery('#ideWatchPartOfMiddlePart');
+                  if (watchPane.length) {
+                    kSplitter.size(watchPane, '420px');
+                  }
+                } catch (sizeErr) {}
               } else {
                 kSplitter.expand('#ideTreeviewPartOfMiddlePart');
-                kSplitter.expand('#ideWatchPartOfMiddlePart');
+                try {
+                  var watchPane = window.jQuery('#ideWatchPartOfMiddlePart');
+                  if (watchPane.length) {
+                    kSplitter.size(watchPane, '360px');
+                  }
+                } catch (sizeErr) {}
               }
             }
           }
@@ -1098,6 +1108,23 @@ app.controller('IdeCtrl',
         } catch (resizeErr) {
           $log.warn('Could not resize editor:', resizeErr);
         }
+      };
+
+      /**
+       * Returns dynamic CSS variables for the Watch panel in Lecture / Presentation mode.
+       * Scales typography, headings, tables, and badges based on presentationFontSize.
+       */
+      $scope.getWatchPresentationStyle = function() {
+        if (!$scope.teachingMode || !$scope.teachingMode.isPresentation) {
+          return {};
+        }
+        var size = $scope.teachingMode.presentationFontSize || 18;
+        return {
+          '--cobo-watch-font-base': size + 'px',
+          '--cobo-watch-font-lg': Math.round(size * 1.15) + 'px',
+          '--cobo-watch-font-sm': Math.round(size * 0.85) + 'px',
+          '--cobo-watch-font-xs': Math.round(size * 0.72) + 'px'
+        };
       };
 
       /**

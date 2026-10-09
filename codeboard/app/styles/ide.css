@@ -218,10 +218,14 @@
 #ideWatchPartOfMiddlePart {
   background-color: #ffffff;
   overflow: hidden !important;
+  display: flex !important;
+  flex-direction: column !important;
+  height: 100% !important;
 }
 
 .ideWatchHeader {
-  height: 38px;
+  flex: 0 0 auto;
+  min-height: 38px;
   background-color: #f5f5f5;
   border-bottom: 1px solid #dcdcdc;
   padding: 6px 10px;
@@ -231,21 +235,158 @@
 }
 
 .ideWatchToolbar {
+  flex: 0 0 auto;
   background-color: #fafafa;
   border-bottom: 1px solid #e5e5e5;
   padding: 6px 8px;
 }
 
 .ideWatchContent {
-  position: absolute;
-  top: 96px;
-  bottom: 0;
-  left: 0;
-  right: 0;
+  flex: 1 1 auto;
+  position: relative !important;
+  top: 0 !important;
+  bottom: auto !important;
+  left: auto !important;
+  right: auto !important;
   overflow-y: auto;
   overflow-x: hidden;
   padding: 8px;
   background-color: #fdfdfd;
+}
+
+/* ==========================================================================
+   Presentation / Lecturer Mode Styles for Watch Panel & Modal
+   Scales typography, tables, badges, and controls dynamically with presentationFontSize
+   ========================================================================== */
+
+.cobo-presentation-watch {
+  font-size: var(--cobo-watch-font-base, 18px) !important;
+}
+
+.cobo-presentation-watch .ideWatchHeader {
+  padding: 8px 12px !important;
+}
+
+.cobo-presentation-watch .ideWatchHeader > div:first-child {
+  font-size: var(--cobo-watch-font-lg, 21px) !important;
+}
+
+.cobo-presentation-watch .ideWatchHeader .badge {
+  font-size: var(--cobo-watch-font-xs, 13px) !important;
+  padding: 3px 8px !important;
+}
+
+.cobo-presentation-watch .ideWatchHeader .btn {
+  font-size: var(--cobo-watch-font-sm, 15px) !important;
+  padding: 4px 8px !important;
+}
+
+.cobo-presentation-watch .ideWatchToolbar {
+  padding: 8px 10px !important;
+}
+
+.cobo-presentation-watch .ideWatchToolbar .btn {
+  font-size: var(--cobo-watch-font-sm, 15px) !important;
+  padding: 4px 8px !important;
+}
+
+.cobo-presentation-watch .ideWatchToolbar input {
+  height: auto !important;
+  font-size: var(--cobo-watch-font-sm, 15px) !important;
+  padding: 6px 10px !important;
+}
+
+.cobo-presentation-watch .ideWatchContent {
+  font-size: var(--cobo-watch-font-base, 18px) !important;
+  padding: 10px !important;
+}
+
+.cobo-presentation-watch .panel-heading {
+  padding: 8px 12px !important;
+}
+
+.cobo-presentation-watch .panel-heading span[style*="font-family: monospace"] {
+  font-size: var(--cobo-watch-font-base, 18px) !important;
+}
+
+.cobo-presentation-watch .panel-heading .label {
+  font-size: var(--cobo-watch-font-xs, 13px) !important;
+  padding: 3px 7px !important;
+}
+
+.cobo-presentation-watch .panel-heading .btn {
+  font-size: var(--cobo-watch-font-xs, 13px) !important;
+  padding: 3px 8px !important;
+}
+
+.cobo-presentation-watch .panel-body {
+  font-size: var(--cobo-watch-font-sm, 15px) !important;
+  padding: 10px 14px !important;
+  line-height: 1.45 !important;
+}
+
+.cobo-presentation-watch .panel-body div[style*="font-family: monospace"],
+.cobo-presentation-watch .panel-body div[style*="color: #d35400"],
+.cobo-presentation-watch .panel-body div[style*="color: #27ae60"],
+.cobo-presentation-watch .panel-body div[style*="color: #8e44ad"],
+.cobo-presentation-watch .panel-body div[style*="color: #2980b9"] {
+  font-size: var(--cobo-watch-font-sm, 15px) !important;
+}
+
+.cobo-presentation-watch .panel-body div[style*="font-size: 10px"] {
+  font-size: var(--cobo-watch-font-xs, 13px) !important;
+}
+
+/* DataFrame table inside presentation watch */
+.cobo-presentation-watch .cobo-df-table,
+.cobo-presentation-watch .table {
+  font-size: var(--cobo-watch-font-sm, 15px) !important;
+}
+
+.cobo-presentation-watch .cobo-df-table th,
+.cobo-presentation-watch .table th {
+  font-size: var(--cobo-watch-font-sm, 15px) !important;
+  padding: 6px 10px !important;
+}
+
+.cobo-presentation-watch .cobo-df-table td,
+.cobo-presentation-watch .table td {
+  font-size: var(--cobo-watch-font-sm, 15px) !important;
+  padding: 5px 10px !important;
+}
+
+.cobo-presentation-watch .table-responsive {
+  max-height: 380px !important;
+}
+
+/* Status banners in presentation watch */
+.cobo-presentation-watch .alert,
+.cobo-presentation-watch div[style*="background: #e8f4fd"],
+.cobo-presentation-watch div[style*="background: #f4faf6"] {
+  font-size: var(--cobo-watch-font-sm, 15px) !important;
+  padding: 10px 14px !important;
+  line-height: 1.4 !important;
+}
+
+.cobo-presentation-watch div[style*="background: #e8f4fd"] .badge,
+.cobo-presentation-watch div[style*="background: #f4faf6"] .badge {
+  font-size: var(--cobo-watch-font-xs, 13px) !important;
+  padding: 3px 8px !important;
+}
+
+.cobo-presentation-watch div[style*="background: #e8f4fd"] span[style*="font-size: 10px"] {
+  font-size: var(--cobo-watch-font-xs, 13px) !important;
+}
+
+/* Fullscreen modal in presentation mode */
+.cobo-presentation-watch [style*="max-width: 1100px"] h4 {
+  font-size: var(--cobo-watch-font-lg, 22px) !important;
+}
+
+.cobo-presentation-watch [style*="max-width: 1100px"] small,
+.cobo-presentation-watch [style*="max-width: 1100px"] span,
+.cobo-presentation-watch [style*="max-width: 1100px"] div {
+  font-size: var(--cobo-watch-font-sm, 15px) !important;
 }
 
 .glyphicon-spin {

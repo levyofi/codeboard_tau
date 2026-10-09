@@ -268,7 +268,11 @@
             </div> <!-- end of center editor part -->
 
             <!-- Right-side Variables Watch Panel -->
-            <div id="ideWatchPartOfMiddlePart" class="ideSplitterOverflowVisible ideSplitterFullHeight" style="background-color: #ffffff; position: relative; border-left: 1px solid #d5d5d5;">
+            <div id="ideWatchPartOfMiddlePart" 
+                 class="ideSplitterOverflowVisible ideSplitterFullHeight" 
+                 ng-class="{'cobo-presentation-watch': teachingMode.isPresentation}"
+                 ng-style="getWatchPresentationStyle()" 
+                 style="background-color: #ffffff; position: relative; border-left: 1px solid #d5d5d5;">
               <!-- Watch Header Bar -->
               <div class="ideWatchHeader">
                 <div style="font-weight: 600; font-size: 13px; color: #333; display: flex; align-items: center;">
@@ -295,8 +299,8 @@
                     <button type="button" class="btn btn-xs" ng-class="watchTypeFilter === 'dict' ? 'btn-info' : 'btn-default'" ng-click="setWatchTypeFilter('dict')">Dicts</button>
                     <button type="button" class="btn btn-xs" ng-class="watchTypeFilter === 'list' ? 'btn-info' : 'btn-default'" ng-click="setWatchTypeFilter('list')">Lists</button>
                   </div>
-                  <button type="button" class="btn btn-xs btn-info" ng-click="navBarClick('debugWatch')" title="Run with Debug & Watch" ng-disabled="disabledActions.compile">
-                    <span class="glyphicon glyphicon-play"></span> Run Watch
+                  <button type="button" class="btn btn-xs btn-primary" ng-click="navBarClick('debug')" title="Debug program" ng-disabled="disabledActions.compile">
+                    <span class="glyphicon glyphicon-record" style="color: #ff7675;"></span> Debug
                   </button>
                 </div>
                 <div>
@@ -712,7 +716,10 @@
   </div>
   <!-- end of modal window -->
   <!-- Modal for Full Screen DataFrame Viewer -->
-  <div ng-if="selectedDataFrame" style="position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.65); z-index: 9999; display: flex; align-items: center; justify-content: center; padding: 25px;">
+  <div ng-if="selectedDataFrame" 
+       ng-class="{'cobo-presentation-watch': teachingMode.isPresentation}" 
+       ng-style="getWatchPresentationStyle()" 
+       style="position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.65); z-index: 9999; display: flex; align-items: center; justify-content: center; padding: 25px;">
     <div style="background: #ffffff; border-radius: 6px; box-shadow: 0 8px 30px rgba(0,0,0,0.4); width: 95%; max-width: 1100px; max-height: 88vh; display: flex; flex-direction: column; overflow: hidden;">
       <div style="padding: 12px 20px; border-bottom: 1px solid #e5e5e5; display: flex; justify-content: space-between; align-items: center; background: #f8f9fa;">
         <h4 style="margin: 0; font-family: monospace; color: #2c3e50; font-weight: bold;">
