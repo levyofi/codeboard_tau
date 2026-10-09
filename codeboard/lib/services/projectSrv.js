@@ -518,33 +518,26 @@ var getAllHiddenFilesOfProject = function(projectId, includeHiddenFolders) {
  * @return {*} and array of files were elements are object in the form {'filename':'xx', 'content':'yy'}
  */
 var getCombinedFiles = function(hiddenFiles, userFiles) {
+  var result = (userFiles || []).slice();
 
-
-  // TODO: this function should be smarter
-  // TODO: don't just combine the arrays but check
-  // if hiddenFiles is empty, we can just return userFiles
-  // if hiddenFiles not empty && same file exists in userFiles, use userFiles <- DANGER if user is other than owner!!
-  // if hiddenFiles not empty && same file not in userFiles, then add
-
-
-  // we will certainly return what the user has send, maybe add hidden files to it
-  var result = userFiles;
-
-  // the hiddenfiles need to be reformated; we store the reformated files in here
-  var additionalFiles = [];
-
-  for(var i = 0; i < hiddenFiles.length; i++) {
-
-    // we need to bring the files into a format that we can send to the compilation service
-    var f = hiddenFiles[i];
-    if(f.isFolder === false) {
-      additionalFiles.push({filename: f.path + '/' + f.filename, content: f.content});
-    }
+  // Track existing filenames to prevent duplicate entries
+  var existingFilenames = {};
+  for (var j = 0; j < result.length; j++) {
+    var ufn = result[j].filename || '';
+    existingFilenames[ufn] = true;
+    var baseName = ufn.split('/').pop();
+    existingFilenames[baseName] = true;
   }
 
-  // if there are any additional files, add them to the data we'll send out for compilation
-  if(additionalFiles.length > 0) {
-    result = userFiles.concat(additionalFiles);
+  // Add hidden files only if not already present in userFiles
+  for(var i = 0; i < hiddenFiles.length; i++) {
+    var f = hiddenFiles[i];
+    if(f.isFolder === false) {
+      var fullPath = (f.path ? f.path + '/' : '') + f.filename;
+      if (!existingFilenames[fullPath] && !existingFilenames[f.filename]) {
+        result.push({filename: fullPath, content: f.content});
+      }
+    }
   }
 
   return result;

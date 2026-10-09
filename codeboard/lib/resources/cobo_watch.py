@@ -97,6 +97,18 @@ def inspect_variable(name, val):
                 pass
             return info
 
+        # 3b. Pandas GroupBy
+        if 'groupby' in mod_name or type_name in ('DataFrameGroupBy', 'SeriesGroupBy'):
+            info['category'] = 'groupby'
+            try:
+                g_keys = list(val.groups.keys())
+                sample_keys = [str(k) for k in g_keys[:5]]
+                ellipsis = '...' if len(g_keys) > 5 else ''
+                info['summary'] = f"{type_name} ({len(g_keys)} groups: {', '.join(sample_keys)}{ellipsis})"
+            except Exception:
+                info['summary'] = f"{type_name} (GroupBy object)"
+            return info
+
         # 4. NumPy ndarray
         if 'numpy' in mod_name and type_name == 'ndarray':
             info['category'] = 'ndarray'
@@ -290,8 +302,8 @@ def main():
         variables.append(var_info)
 
     # Sort variables: DataFrames first, then dicts/lists, then primitives, alphabetically by name
-    type_priority = {'dataframe': 0, 'series': 1, 'dict': 2, 'list': 3, 'ndarray': 4, 'primitive': 5}
-    variables.sort(key=lambda x: (type_priority.get(x.get('category'), 6), x.get('name', '')))
+    type_priority = {'dataframe': 0, 'series': 1, 'groupby': 2, 'dict': 3, 'list': 4, 'ndarray': 5, 'primitive': 6}
+    variables.sort(key=lambda x: (type_priority.get(x.get('category'), 7), x.get('name', '')))
 
     # Output watch payload delimited
     sys.stdout.flush()

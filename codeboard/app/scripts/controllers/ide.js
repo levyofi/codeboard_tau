@@ -952,6 +952,8 @@ app.controller('IdeCtrl',
           case 'dataframe':
           case 'series':
             return 'label-success';
+          case 'groupby':
+            return 'label-cobo-purple';
           case 'dict':
             return 'label-cobo-purple';
           case 'list':

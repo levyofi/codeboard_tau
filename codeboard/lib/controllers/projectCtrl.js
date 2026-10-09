@@ -747,12 +747,15 @@ var _injectDebugWatch = function(data) {
     data.files = [];
   }
 
-  var codeboardJsonFile = null;
+  // 1. Determine prefix and extract original MainFileForRunning
+  var origMain = 'main.py';
+  var configObj = {};
   var coboPathPrefix = 'Root/';
+
+  // Scan files to find any codeboard.json
   for (var i = 0; i < data.files.length; i++) {
     var fn = data.files[i].filename || '';
     if (fn.indexOf('codeboard.json') !== -1) {
-      codeboardJsonFile = data.files[i];
       if (fn.indexOf('/Root/') !== -1) {
         coboPathPrefix = '/Root/';
       } else if (fn.indexOf('Root/') !== -1) {
@@ -760,41 +763,58 @@ var _injectDebugWatch = function(data) {
       } else {
         coboPathPrefix = '';
       }
-      break;
-    }
-  }
-
-  var origMain = 'main.py';
-  var configObj = {};
-  if (codeboardJsonFile && codeboardJsonFile.content) {
-    try {
-      configObj = JSON.parse(codeboardJsonFile.content);
-      if (configObj.MainFileForRunning) {
-        origMain = configObj.MainFileForRunning;
+      if (data.files[i].content) {
+        try {
+          var parsed = JSON.parse(data.files[i].content);
+          if (parsed && typeof parsed === 'object') {
+            configObj = parsed;
+            if (parsed.MainFileForRunning) {
+              origMain = parsed.MainFileForRunning;
+            }
+          }
+        } catch (e) {
+          // ignore json parse error
+        }
       }
-    } catch (e) {
-      configObj = {};
     }
   }
 
+  // Record original target
   configObj.TargetFileForRunning = origMain;
-  if (origMain.indexOf('./Root/') === 0) {
-    configObj.MainFileForRunning = './Root/cobo_watch.py';
-  } else if (origMain.indexOf('Root/') === 0) {
-    configObj.MainFileForRunning = 'Root/cobo_watch.py';
-  } else {
+
+  // For Python, Mantra's python.js prepends './Root/' to MainFileForRunning:
+  // var cmd = 'python ./Root/' + aCodeboardConfig.MainFileForRunning;
+  // So MainFileForRunning must be 'cobo_watch.py'
+  if (data.language === 'Python') {
     configObj.MainFileForRunning = 'cobo_watch.py';
-  }
-
-  if (codeboardJsonFile) {
-    codeboardJsonFile.content = JSON.stringify(configObj, null, 2);
   } else {
-    data.files.push({
-      filename: coboPathPrefix + 'codeboard.json',
-      content: JSON.stringify(configObj, null, 2)
-    });
+    // For Python-UnitTest
+    if (origMain.indexOf('./Root/') === 0) {
+      configObj.MainFileForRunning = './Root/cobo_watch.py';
+    } else if (origMain.indexOf('Root/') === 0) {
+      configObj.MainFileForRunning = 'Root/cobo_watch.py';
+    } else {
+      configObj.MainFileForRunning = './Root/cobo_watch.py';
+    }
   }
 
+  // 2. Remove any duplicate codeboard.json entries so only one clean config is sent
+  var nonConfigFiles = [];
+  for (var k = 0; k < data.files.length; k++) {
+    var fname = data.files[k].filename || '';
+    if (fname.indexOf('codeboard.json') === -1) {
+      nonConfigFiles.push(data.files[k]);
+    }
+  }
+  data.files = nonConfigFiles;
+
+  // Add the single updated codeboard.json
+  data.files.push({
+    filename: coboPathPrefix + 'codeboard.json',
+    content: JSON.stringify(configObj, null, 2)
+  });
+
+  // 3. Inject cobo_watch.py
   var coboWatchCode = '';
   try {
     coboWatchCode = fs.readFileSync(path.join(__dirname, '../resources/cobo_watch.py'), 'utf8');
@@ -857,6 +877,7 @@ var _runActionOnProject = function (req, res) {
 
   // inject cobo_watch if debugWatch is requested for Python
   if (action === 'compile' && data.debugWatch && (data.language === 'Python' || data.language === 'Python-UnitTest')) {
+    delete data.id; // force fresh run for debug watch
     _injectDebugWatch(data);
   }
 
