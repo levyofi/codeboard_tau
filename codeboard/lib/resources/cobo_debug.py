@@ -248,10 +248,14 @@ class CoboInteractiveDebugger(bdb.Bdb):
 
         lineno = frame.f_lineno
 
+        # If no initial breakpoints were set, continue until completion (runs like Debug/Watch)
         # If initial breakpoints were set, run until the first breakpoint
         if not self.has_started:
             self.has_started = True
-            if self.initial_breakpoints and lineno not in self.initial_breakpoints:
+            if not self.initial_breakpoints:
+                self.set_continue()
+                return
+            elif lineno not in self.initial_breakpoints:
                 self.set_continue()
                 return
 
@@ -414,9 +418,49 @@ def main():
             traceback.print_exc(file=sys.stderr)
             sys.stderr.flush()
     finally:
+        # Collect final variables created during the run
+        final_scope = {}
+        if hasattr(dbg, 'last_scope') and dbg.last_scope:
+            final_scope.update(dbg.last_scope)
+        if scope:
+            final_scope.update(scope)
+        if '__main__' in sys.modules:
+            final_scope.update(sys.modules['__main__'].__dict__)
+
+        IGNORE_EXACT = {
+            '__name__', '__doc__', '__package__', '__loader__', '__spec__',
+            '__annotations__', '__builtins__', '__file__', '__cached__',
+            'cobo_json_default', 'CoboJsonEncoder', 'inspect_variable', 'main',
+            'project_dir', 'setup_cobo_environment', 'cobo_open', 'orig_open',
+            'snap_bp', 'executable_lines', 'initial_breakpoints', 'snapped_breakpoints',
+            'dbg', 'compiled', 'code_str', 'target_path', 'target_file', 'config_path',
+            'config_obj', 'scope', 'final_scope', 'CoboInteractiveDebugger', 'dis'
+        }
+
+        final_vars = []
+        for var_name, var_val in final_scope.items():
+            if var_name.startswith('__') or var_name in IGNORE_EXACT:
+                continue
+            if isinstance(var_val, types.ModuleType):
+                continue
+            if hasattr(var_val, '__code__') and getattr(var_val.__code__, 'co_filename', None) == __file__:
+                continue
+            final_vars.append(inspect_variable(var_name, var_val))
+
+        type_priority = {'dataframe': 0, 'series': 1, 'groupby': 2, 'dict': 3, 'list': 4, 'ndarray': 5, 'primitive': 6}
+        final_vars.sort(key=lambda x: (type_priority.get(x.get('category'), 7), x.get('name', '')))
+
+        finish_data = {
+            'exitCode': 0,
+            'variables': final_vars,
+            'count': len(final_vars)
+        }
+        finish_payload = json.dumps(finish_data, cls=CoboJsonEncoder)
+        b64_finish = base64.b64encode(finish_payload.encode('utf-8')).decode('ascii')
+
         sys.stdout.flush()
         sys.stderr.flush()
-        sys.stdout.write("<<<COBO_DEBUG_FINISHED:{\"exitCode\":0}>>>\n")
+        sys.stdout.write(f"<<<COBO_DEBUG_FINISHED_B64:{b64_finish}>>>\n")
         sys.stdout.flush()
 
 

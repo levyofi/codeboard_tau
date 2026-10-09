@@ -404,11 +404,35 @@ app.controller('IdeCtrl',
                     } catch (err) {
                       $log.error('Error parsing debug paused data (plain):', err);
                     }
-                  } else if (fullTag.indexOf('<<<COBO_DEBUG_FINISHED:') === 0) {
+                  } else if (fullTag.indexOf('<<<COBO_DEBUG_FINISHED_B64:') === 0) {
+                    var b64Finish = fullTag.substring('<<<COBO_DEBUG_FINISHED_B64:'.length, fullTag.length - TAG_CLOSE.length);
+                    try {
+                      var fData = decodePayload(b64Finish);
+                      if (fData && fData.variables && fData.variables.length > 0) {
+                        $scope.watchVariables = fData.variables;
+                      }
+                    } catch (fErr) {
+                      $log.error('Error parsing debug finished data (b64):', fErr);
+                    }
                     $scope.debugInteractiveState.active = false;
                     $scope.debugInteractiveState.paused = false;
                     $scope.watchStatus = 'done';
                     $scope.clearActiveExecutionLine();
+                    $scope.expandWatchPanel();
+                    $scope.$applyAsync();
+                  } else if (fullTag.indexOf('<<<COBO_DEBUG_FINISHED:') === 0) {
+                    var finishStr = fullTag.substring('<<<COBO_DEBUG_FINISHED:'.length, fullTag.length - TAG_CLOSE.length);
+                    try {
+                      var fData2 = decodePayload(finishStr);
+                      if (fData2 && fData2.variables && fData2.variables.length > 0) {
+                        $scope.watchVariables = fData2.variables;
+                      }
+                    } catch (fErr2) {}
+                    $scope.debugInteractiveState.active = false;
+                    $scope.debugInteractiveState.paused = false;
+                    $scope.watchStatus = 'done';
+                    $scope.clearActiveExecutionLine();
+                    $scope.expandWatchPanel();
                     $scope.$applyAsync();
                   } else if (fullTag.indexOf('<<<COBO_DEBUG_INFO:') === 0) {
                     // Internal debug info (e.g. breakpoint acknowledged)
@@ -1559,18 +1583,11 @@ app.controller('IdeCtrl',
               ideState.actionAllowsForStopping = true;
             }
             break;
+          case ('debug'):
+          case ('debugInteractive'):
           case ('debugWatch'):
             if(!($scope.disabledActions.compile)) {
-              $log.debug('Debug & Variables Watch requested');
-              ideState.actionAllowsForStopping = true;
-              $scope.expandWatchPanel();
-              compileProject(false, true);
-              $scope.ace.editor.focus();
-            }
-            break;
-          case ('debugInteractive'):
-            if(!($scope.disabledActions.compile)) {
-              $log.debug('Interactive Debugging requested');
+              $log.debug('Debugging requested');
               ideState.actionAllowsForStopping = true;
               $scope.expandWatchPanel();
               var bpList = $scope.getCurrentBreakpoints();
