@@ -74,6 +74,7 @@
                       <li ng-class="{disabled: disabledActions.compile}" ng-show="isCompilationNeeded()"><a ng-click="navBarClick('compile')">Compile</a></li>
                       <li ng-class="{disabled: disabledActions.compile}" ng-hide="isCompilationNeeded() || hiddenActions.compileDynamic"><a ng-click="navBarClick('compileDynamic')">Run</a></li>
                       <li ng-class="{disabled: disabledActions.compile}" ng-hide="isCompilationNeeded() || hiddenActions.compileDynamic"><a ng-click="navBarClick('debugWatch')"><span class="glyphicon glyphicon-eye-open"></span> Debug & Watch</a></li>
+                      <li ng-hide="isCompilationNeeded() || hiddenActions.compileDynamic"><a ng-click="navBarClick('toggleWatchPanel')"><span class="glyphicon glyphicon-th-list"></span> Toggle Watch Panel</a></li>
                       <li ng-class="{disabled: disabledActions.compile}"><a ng-click="navBarClick('compile_clean')" ng-show="isEiffelLanguageCompatible()">Compile (clean)</a></li>
                       <li class="divider" ng-show="isCompilationNeeded()"></li>
                       <li ng-class="{disabled: disabledActions.run}" ng-show="isCompilationNeeded() && !(hiddenActions.run)"><a ng-click="navBarClick('run')">Run</a></li>
@@ -122,6 +123,9 @@
                   </button>
                   <button id="debugWatchBtn" class="btn btn-info btn-sm" ng-hide="isCompilationNeeded() || hiddenActions.compileDynamic" ng-disabled="disabledActions.compile" ng-click="navBarClick('debugWatch')" title="Run with Debug & Variables Watch (inspect lists, dicts, DataFrames)">
                     <span class="glyphicon glyphicon-eye-open"></span> Debug / Watch
+                  </button>
+                  <button id="toggleWatchPanelBtn" class="btn btn-default btn-sm" ng-hide="isCompilationNeeded() || hiddenActions.compileDynamic" ng-click="navBarClick('toggleWatchPanel')" title="Toggle Right Variables Watch Panel">
+                    <span class="glyphicon glyphicon-th-list"></span> Watch Panel
                   </button>
                   <button id="runButton" class="btn btn-default btn-sm" ng-show="isCompilationNeeded() && !(hiddenActions.run)" ng-disabled="disabledActions.run" ng-click="navBarClick('run')" title="Run the last compiled program">
                     <span class="glyphicon glyphicon-play-circle"></span> Run
@@ -178,8 +182,8 @@
       </div>
 
       <div id="ideMiddlePartId" class="ideSplitterOverflowVisible">
-        <!-- the inner split part; left is the tree view, right is the editor -->
-        <div kendo-splitter k-orientation="'horizontal'" k-panes='[{ collapsible: true, size: "220px" }, {collapsible: false}]' id="ideMiddleHorizontalSplitter" class="ideSplitterOverflowVisible ideSplitterFullHeight">
+        <!-- the inner split part; left is tree view, center is editor, right is watch panel -->
+        <div kendo-splitter k-orientation="'horizontal'" k-on-resize="splitterResizeEvent()" k-panes='[{ collapsible: true, size: "220px" }, {collapsible: false}, { collapsible: true, size: "360px" }]' id="ideMiddleHorizontalSplitter" class="ideSplitterOverflowVisible ideSplitterFullHeight">
             <div id="ideTreeviewPartOfMiddlePart" class="ideSplitterOverflowVisible">
               <!-- everything related to the tree view -->
 
@@ -247,173 +251,188 @@
                   </div>
                 </div>
                 <!-- end of everything related to the editor -->
-            </div> <!-- end of right-part of the middle part, that is the editor and tabs -->
-        </div><!-- closing the high-level splitter in the middle part-->
-      </div><!-- End of the middle part, where left is the tree view etc., right is the editor etc. -->
-      <div class="ideFooter"> <!-- the lower part of splitter area, where the terminal and variables watch live -->
-        <!-- Tab Bar for Terminal vs Variables Watch -->
-        <div class="ideFooterTabBar" style="height: 28px; background: #e0e0e0; border-bottom: 1px solid #c0c0c0; padding: 3px 6px; display: flex; align-items: center; justify-content: space-between;">
-          <div class="btn-group btn-group-xs" role="group">
-            <button type="button" class="btn btn-xs" ng-class="activeBottomTab === 'terminal' ? 'btn-primary' : 'btn-default'" ng-click="setActiveBottomTab('terminal')" title="Terminal Console Output">
-              <span class="glyphicon glyphicon-console"></span> Terminal Output
-            </button>
-            <button type="button" class="btn btn-xs" ng-class="activeBottomTab === 'watch' ? 'btn-primary' : 'btn-default'" ng-click="setActiveBottomTab('watch')" title="Debug & Variables Watch">
-              <span class="glyphicon glyphicon-eye-open"></span> Variables Watch
-              <span class="badge" style="margin-left: 3px; font-size: 10px; padding: 1px 5px; background-color: #337ab7;" ng-show="watchVariables && watchVariables.length">{{watchVariables.length}}</span>
-            </button>
-          </div>
+            </div> <!-- end of center editor part -->
 
-          <!-- Watch Controls (Search & Quick Filter) visible when in watch tab -->
-          <div ng-show="activeBottomTab === 'watch'" style="display: flex; align-items: center;">
-            <div class="btn-group btn-group-xs" role="group" style="margin-right: 6px;">
-              <button type="button" class="btn btn-xs" ng-class="watchTypeFilter === 'all' ? 'btn-info' : 'btn-default'" ng-click="setWatchTypeFilter('all')">All</button>
-              <button type="button" class="btn btn-xs" ng-class="watchTypeFilter === 'dataframe' ? 'btn-info' : 'btn-default'" ng-click="setWatchTypeFilter('dataframe')">DataFrames</button>
-              <button type="button" class="btn btn-xs" ng-class="watchTypeFilter === 'dict' ? 'btn-info' : 'btn-default'" ng-click="setWatchTypeFilter('dict')">Dicts</button>
-              <button type="button" class="btn btn-xs" ng-class="watchTypeFilter === 'list' ? 'btn-info' : 'btn-default'" ng-click="setWatchTypeFilter('list')">Lists</button>
-            </div>
-            <input type="text" class="form-control input-xs" ng-model="watchFilterText" placeholder="Filter variables..." style="height: 22px; width: 140px; font-size: 11px; padding: 1px 6px; display: inline-block; margin-right: 4px;" />
-            <button type="button" class="btn btn-xs btn-default" ng-click="clearWatchVariables()" title="Clear watch variables" ng-show="watchVariables && watchVariables.length">
-              <span class="glyphicon glyphicon-trash"></span>
+            <!-- Right-side Variables Watch Panel -->
+            <div id="ideWatchPartOfMiddlePart" class="ideSplitterOverflowVisible ideSplitterFullHeight" style="background-color: #ffffff; position: relative; border-left: 1px solid #d5d5d5;">
+              <!-- Watch Header Bar -->
+              <div class="ideWatchHeader">
+                <div style="font-weight: 600; font-size: 13px; color: #333; display: flex; align-items: center;">
+                  <span class="glyphicon glyphicon-eye-open" style="color: #31708f; margin-right: 6px;"></span>
+                  Variables Watch
+                  <span class="badge" style="margin-left: 6px; font-size: 10px; background-color: #337ab7;" ng-show="watchVariables && watchVariables.length">{{watchVariables.length}}</span>
+                </div>
+                <div style="display: flex; align-items: center; gap: 4px;">
+                  <button type="button" class="btn btn-xs btn-default" ng-click="clearWatchVariables()" title="Clear watch variables" ng-show="watchVariables && watchVariables.length">
+                    <span class="glyphicon glyphicon-trash"></span>
+                  </button>
+                  <button type="button" class="btn btn-xs btn-default" ng-click="collapseWatchPanel()" title="Collapse watch panel">
+                    <span class="glyphicon glyphicon-chevron-right"></span>
+                  </button>
+                </div>
+              </div>
+
+              <!-- Filter & Search Toolbar -->
+              <div class="ideWatchToolbar">
+                <div style="display: flex; gap: 4px; justify-content: space-between; align-items: center; margin-bottom: 5px;">
+                  <div class="btn-group btn-group-xs" role="group">
+                    <button type="button" class="btn btn-xs" ng-class="watchTypeFilter === 'all' ? 'btn-info' : 'btn-default'" ng-click="setWatchTypeFilter('all')">All</button>
+                    <button type="button" class="btn btn-xs" ng-class="watchTypeFilter === 'dataframe' ? 'btn-info' : 'btn-default'" ng-click="setWatchTypeFilter('dataframe')">DataFrames</button>
+                    <button type="button" class="btn btn-xs" ng-class="watchTypeFilter === 'dict' ? 'btn-info' : 'btn-default'" ng-click="setWatchTypeFilter('dict')">Dicts</button>
+                    <button type="button" class="btn btn-xs" ng-class="watchTypeFilter === 'list' ? 'btn-info' : 'btn-default'" ng-click="setWatchTypeFilter('list')">Lists</button>
+                  </div>
+                  <button type="button" class="btn btn-xs btn-info" ng-click="navBarClick('debugWatch')" title="Run with Debug & Watch" ng-disabled="disabledActions.compile">
+                    <span class="glyphicon glyphicon-play"></span> Run Watch
+                  </button>
+                </div>
+                <div>
+                  <input type="text" class="form-control input-xs" ng-model="watchFilterText" placeholder="Search variables by name or type..." style="height: 24px; font-size: 11px; padding: 2px 8px; width: 100%; border-radius: 3px;" />
+                </div>
+              </div>
+
+              <!-- Scrollable Variable Content Area -->
+              <div class="ideWatchContent">
+                <!-- Running spinner -->
+                <div ng-show="watchStatus === 'running'" class="alert alert-info" style="margin: 10px 0; padding: 10px 12px; font-size: 12px;">
+                  <span class="glyphicon glyphicon-refresh glyphicon-spin"></span> <strong>Running & Inspecting...</strong>
+                  <div style="font-size: 11px; margin-top: 4px; color: #245269;">Executing Python script and capturing variables in memory.</div>
+                </div>
+
+                <!-- Empty State -->
+                <div ng-show="watchStatus !== 'running' && (!watchVariables || watchVariables.length === 0)" style="text-align: center; color: #777; padding: 35px 15px;">
+                  <p><span class="glyphicon glyphicon-eye-open" style="font-size: 32px; color: #bbb;"></span></p>
+                  <p style="font-weight: bold; font-size: 13px; margin-bottom: 5px; color: #444;">No Variables in Watch</p>
+                  <p style="font-size: 11px; color: #888; max-width: 260px; margin: 0 auto 15px auto; line-height: 1.4;">
+                    Click <strong>Debug / Watch</strong> to run your Python code and inspect DataFrames, dictionaries, lists, and primitives.
+                  </p>
+                  <button class="btn btn-sm btn-info" ng-click="navBarClick('debugWatch')" ng-disabled="disabledActions.compile">
+                    <span class="glyphicon glyphicon-eye-open"></span> Debug / Watch
+                  </button>
+                </div>
+
+                <!-- Populated Variables List -->
+                <div ng-show="watchVariables && watchVariables.length > 0">
+                  <div ng-repeat="v in watchVariables | filter:filterWatchVariable" class="panel panel-default" style="margin-bottom: 8px; border-radius: 3px; box-shadow: 0 1px 2px rgba(0,0,0,0.05);">
+                    <!-- Variable Header -->
+                    <div class="panel-heading" style="padding: 6px 10px; background: #fafafa; display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #eee;">
+                      <div style="display: flex; align-items: center; gap: 6px; overflow: hidden;">
+                        <span ng-if="v.category === 'dataframe' || v.category === 'dict' || v.category === 'list'" 
+                              ng-click="toggleExpandVar(v)" 
+                              style="cursor: pointer; color: #666; font-size: 11px;">
+                          <span class="glyphicon" ng-class="v.expanded ? 'glyphicon-chevron-down' : 'glyphicon-chevron-right'"></span>
+                        </span>
+                        <span style="font-family: monospace; font-weight: bold; font-size: 13px; color: #2c3e50; text-overflow: ellipsis; overflow: hidden; white-space: nowrap;">
+                          {{v.name}}
+                        </span>
+                      </div>
+                      <div style="display: flex; align-items: center; gap: 4px;">
+                        <span class="label" ng-class="getTypeBadgeClass(v.category, v.type)" style="font-size: 10px;">{{v.type}}</span>
+                        <button ng-if="v.category === 'dataframe'" class="btn btn-xs btn-success" ng-click="openDataFrameViewer(v)" title="Open full table view" style="padding: 1px 5px; font-size: 10px;">
+                          <span class="glyphicon glyphicon-th"></span> View Table
+                        </button>
+                        <button ng-if="v.category === 'dict' || v.category === 'list'" class="btn btn-xs btn-default" ng-click="toggleExpandVar(v)" style="padding: 1px 5px; font-size: 10px;">
+                          {{v.expanded ? 'Less' : 'More'}}
+                        </button>
+                      </div>
+                    </div>
+
+                    <!-- Variable Summary / Value -->
+                    <div class="panel-body" style="padding: 6px 10px; font-size: 11px; background: #fff;">
+                      <div ng-if="v.category === 'dataframe'" style="color: #27ae60; font-weight: 600;">
+                        {{v.summary}}
+                        <div style="color: #7f8c8d; font-size: 10px; margin-top: 2px;" ng-if="v.columns">
+                          Columns: [{{v.columns.join(', ')}}]
+                        </div>
+                      </div>
+                      <div ng-if="v.category === 'series'" style="color: #27ae60;">
+                        {{v.summary}}
+                      </div>
+                      <div ng-if="v.category === 'dict'" style="color: #8e44ad;">
+                        {{v.summary}}
+                      </div>
+                      <div ng-if="v.category === 'list'" style="color: #2980b9;">
+                        {{v.summary}}
+                      </div>
+                      <div ng-if="v.category === 'ndarray'" style="color: #16a085;">
+                        {{v.summary}}
+                      </div>
+                      <div ng-if="v.category === 'primitive'" style="color: #d35400; font-family: monospace; word-break: break-all;">
+                        = {{v.summary}}
+                      </div>
+                      <div ng-if="v.category === 'function' || v.category === 'object'" style="color: #555; font-family: monospace;">
+                        {{v.summary}}
+                      </div>
+
+                      <!-- Inline Preview for DataFrame when expanded -->
+                      <div ng-if="v.expanded && v.category === 'dataframe'" style="margin-top: 8px;">
+                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+                          <small style="font-weight: 600; color: #555;">Preview (First 50 Rows):</small>
+                          <button class="btn btn-xs btn-primary" ng-click="openDataFrameViewer(v)" style="padding: 1px 5px; font-size: 10px;">
+                            <span class="glyphicon glyphicon-fullscreen"></span> Full Screen
+                          </button>
+                        </div>
+                        <div class="table-responsive" style="max-height: 220px; overflow: auto; border: 1px solid #ddd; background: #fff;" ng-bind-html="trustHtml(v.html_table)"></div>
+                      </div>
+
+                      <!-- Inline Preview for Dict when expanded -->
+                      <div ng-if="v.expanded && v.category === 'dict'" style="margin-top: 8px; max-height: 180px; overflow-y: auto; border: 1px solid #ddd;">
+                        <table class="table table-bordered table-condensed table-striped" style="margin-bottom: 0; font-size: 10px;">
+                          <thead><tr style="background: #f0f0f0;"><th>Key</th><th>Type</th><th>Value</th></tr></thead>
+                          <tbody>
+                            <tr ng-repeat="entry in v.entries">
+                              <td style="font-family: monospace; font-weight: bold; width: 40%;">{{entry.key}}</td>
+                              <td><span class="label label-default" style="font-size: 9px;">{{entry.val_type}}</span></td>
+                              <td style="font-family: monospace; word-break: break-all;">{{entry.val_repr}}</td>
+                            </tr>
+                          </tbody>
+                        </table>
+                      </div>
+
+                      <!-- Inline Preview for List when expanded -->
+                      <div ng-if="v.expanded && v.category === 'list'" style="margin-top: 8px; max-height: 180px; overflow-y: auto; border: 1px solid #ddd;">
+                        <table class="table table-bordered table-condensed table-striped" style="margin-bottom: 0; font-size: 10px;">
+                          <thead><tr style="background: #f0f0f0;"><th style="width: 35px;">#</th><th>Type</th><th>Value</th></tr></thead>
+                          <tbody>
+                            <tr ng-repeat="item in v.items">
+                              <td style="font-family: monospace; font-weight: bold;">[{{item.index}}]</td>
+                              <td><span class="label label-default" style="font-size: 9px;">{{item.type}}</span></td>
+                              <td style="font-family: monospace; word-break: break-all;">{{item.repr}}</td>
+                            </tr>
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div> <!-- end of right watch part -->
+        </div><!-- closing the high-level splitter in the middle part-->
+      </div><!-- End of the middle part, where left is the tree view, center is the editor, right is watch panel -->
+
+      <div class="ideFooter"> <!-- the lower part of splitter area, where the terminal output lives -->
+        <div class="ideFooterHeader" style="height: 26px; background: #e0e0e0; border-bottom: 1px solid #c0c0c0; padding: 2px 8px; display: flex; align-items: center; justify-content: space-between;">
+          <div style="font-size: 11px; font-weight: 600; color: #555;">
+            <span class="glyphicon glyphicon-console" style="margin-right: 4px;"></span> Terminal Output
+          </div>
+          <div>
+            <button type="button" class="btn btn-xs btn-default" ng-click="toggleWatchPanel()" title="Toggle Right Variables Watch Panel">
+              <span class="glyphicon glyphicon-eye-open"></span> Variables Watch
+              <span class="badge" style="margin-left: 3px; font-size: 9px; padding: 1px 4px; background-color: #337ab7;" ng-show="watchVariables && watchVariables.length">{{watchVariables.length}}</span>
             </button>
           </div>
         </div>
 
         <!-- Terminal Output View -->
-        <div ng-show="activeBottomTab === 'terminal'">
-          <div ng-show="renderHtmlOutput" ng-bind-html="htmlOutput" scroll-glue class="ideOutput ideOutputText ideOutputBorder" style="top: 29px;"></div>
-          <div ng-hide="renderHtmlOutput" ng-bind="output" scroll-glue class="ideOutput ideOutputText ideOutputBorder" style="top: 29px;"></div>
-          <div style="position: absolute; bottom: 2px; width: 100%"><!-- the area for the user input and send button -->
-            <div style="position: absolute; right: 73px; left: 3px;">
-              <input type="text" id="idFooterUserInput" ng-model="userInputData" ng-enter="sendUserInputClick(userInputData, 'idFooterUserInput')" ng-select-on-focus class="ideOutputText ideOutputBorder" style="width: 100%; height: 18px; padding-left: 10px;" placeholder="Input to your program (press Enter to send)"/>
-            </div>
-            <div style="float:right; margin-right: 3px;">
-              <button ng-click="sendUserInputClick(userInputData, 'idFooterUserInput')" class="btn btn-default btn-xs">
-                <span class="glyphicon glyphicon-console"></span> Send
-              </button>
-            </div>
+        <div ng-show="renderHtmlOutput" ng-bind-html="htmlOutput" scroll-glue class="ideOutput ideOutputText ideOutputBorder" style="top: 28px;"></div>
+        <div ng-hide="renderHtmlOutput" ng-bind="output" scroll-glue class="ideOutput ideOutputText ideOutputBorder" style="top: 28px;"></div>
+        <div style="position: absolute; bottom: 2px; width: 100%"><!-- the area for the user input and send button -->
+          <div style="position: absolute; right: 73px; left: 3px;">
+            <input type="text" id="idFooterUserInput" ng-model="userInputData" ng-enter="sendUserInputClick(userInputData, 'idFooterUserInput')" ng-select-on-focus class="ideOutputText ideOutputBorder" style="width: 100%; height: 18px; padding-left: 10px;" placeholder="Input to your program (press Enter to send)"/>
           </div>
-        </div>
-
-        <!-- Variables Watch View -->
-        <div ng-show="activeBottomTab === 'watch'" class="ideWatchPanel ideOutputBorder" style="position: absolute; top: 29px; bottom: 3px; left: 3px; right: 3px; background: #ffffff; overflow-y: auto; padding: 8px;">
-          <!-- Running spinner -->
-          <div ng-show="watchStatus === 'running'" class="alert alert-info" style="margin: 10px 0; padding: 8px 12px; font-size: 12px;">
-            <span class="glyphicon glyphicon-refresh"></span> Running program and inspecting variables...
-          </div>
-
-          <!-- Empty State -->
-          <div ng-show="watchStatus !== 'running' && (!watchVariables || watchVariables.length === 0)" style="text-align: center; color: #777; padding: 25px 15px;">
-            <p><span class="glyphicon glyphicon-eye-open" style="font-size: 26px; color: #aaa;"></span></p>
-            <p style="font-weight: bold; margin-bottom: 5px;">No variables in Watch</p>
-            <p style="font-size: 12px; max-width: 480px; margin: 0 auto;">Click <button class="btn btn-xs btn-info" ng-click="navBarClick('debugWatch')"><span class="glyphicon glyphicon-eye-open"></span> Debug / Watch</button> in the toolbar to run your Python code and inspect lists, dictionaries, DataFrames, and primitives.</p>
-          </div>
-
-          <!-- Variables List Table -->
-          <div ng-show="watchVariables && watchVariables.length > 0">
-            <table class="table table-hover table-condensed table-striped" style="margin-bottom: 0; font-size: 12px;">
-              <thead style="background: #f7f7f7;">
-                <tr>
-                  <th style="width: 25px;"></th>
-                  <th style="width: 180px;">Variable</th>
-                  <th style="width: 100px;">Type</th>
-                  <th>Value / Summary</th>
-                  <th style="width: 120px; text-align: right;">Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr ng-repeat-start="v in watchVariables | filter:filterWatchVariable">
-                  <td style="vertical-align: middle;">
-                    <span ng-if="v.category === 'dataframe' || v.category === 'dict' || v.category === 'list'" 
-                          ng-click="toggleExpandVar(v)" 
-                          style="cursor: pointer; color: #555;">
-                      <span class="glyphicon" ng-class="v.expanded ? 'glyphicon-chevron-down' : 'glyphicon-chevron-right'"></span>
-                    </span>
-                  </td>
-                  <td style="font-family: monospace; font-weight: bold; color: #2c3e50; vertical-align: middle;">
-                    {{v.name}}
-                  </td>
-                  <td style="vertical-align: middle;">
-                    <span class="label" ng-class="getTypeBadgeClass(v.category, v.type)">{{v.type}}</span>
-                  </td>
-                  <td style="font-family: monospace; word-break: break-all; vertical-align: middle;">
-                    <span ng-if="v.category === 'dataframe'" style="color: #27ae60; font-weight: 600;">
-                      {{v.summary}} <small style="color: #7f8c8d;" ng-if="v.columns">[{{v.columns.join(', ')}}]</small>
-                    </span>
-                    <span ng-if="v.category === 'series'" style="color: #27ae60;">
-                      {{v.summary}}
-                    </span>
-                    <span ng-if="v.category === 'dict'" style="color: #8e44ad;">
-                      {{v.summary}}
-                    </span>
-                    <span ng-if="v.category === 'list'" style="color: #2980b9;">
-                      {{v.summary}}
-                    </span>
-                    <span ng-if="v.category === 'ndarray'" style="color: #16a085;">
-                      {{v.summary}}
-                    </span>
-                    <span ng-if="v.category === 'primitive'" style="color: #d35400;">
-                      {{v.summary}}
-                    </span>
-                    <span ng-if="v.category === 'function' || v.category === 'object'">
-                      {{v.summary}}
-                    </span>
-                  </td>
-                  <td style="text-align: right; vertical-align: middle;">
-                    <button ng-if="v.category === 'dataframe'" class="btn btn-xs btn-success" ng-click="openDataFrameViewer(v)" title="Open table view">
-                      <span class="glyphicon glyphicon-th"></span> View Table
-                    </button>
-                    <button ng-if="v.category === 'dict' || v.category === 'list'" class="btn btn-xs btn-default" ng-click="toggleExpandVar(v)">
-                      {{v.expanded ? 'Collapse' : 'Expand'}}
-                    </button>
-                  </td>
-                </tr>
-                <!-- Expandable details -->
-                <tr ng-repeat-end ng-if="v.expanded" style="background: #fdfdfd;">
-                  <td colspan="5" style="padding: 10px 15px 15px 35px;">
-                    <!-- DataFrame Preview -->
-                    <div ng-if="v.category === 'dataframe'">
-                      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
-                        <strong>DataFrame: {{v.name}}</strong> ({{v.shape[0]}} rows × {{v.shape[1]}} columns)
-                        <button class="btn btn-xs btn-primary" ng-click="openDataFrameViewer(v)"><span class="glyphicon glyphicon-fullscreen"></span> Full Screen</button>
-                      </div>
-                      <div class="table-responsive" style="max-height: 250px; overflow: auto; border: 1px solid #ddd; background: #fff;" ng-bind-html="trustHtml(v.html_table)"></div>
-                    </div>
-                    <!-- Dict entries -->
-                    <div ng-if="v.category === 'dict'">
-                      <div style="margin-bottom: 6px;"><strong>Dictionary: {{v.name}}</strong> ({{v.length}} keys)</div>
-                      <div style="max-height: 200px; overflow-y: auto; border: 1px solid #ddd; background: #fff;">
-                        <table class="table table-bordered table-condensed table-striped" style="margin-bottom: 0; font-size: 11px;">
-                          <thead><tr style="background: #f0f0f0;"><th>Key</th><th>Type</th><th>Value</th></tr></thead>
-                          <tbody>
-                            <tr ng-repeat="entry in v.entries">
-                              <td style="font-family: monospace; font-weight: bold; width: 140px;">{{entry.key}}</td>
-                              <td style="width: 80px;"><span class="label label-default">{{entry.val_type}}</span></td>
-                              <td style="font-family: monospace;">{{entry.val_repr}}</td>
-                            </tr>
-                          </tbody>
-                        </table>
-                      </div>
-                    </div>
-                    <!-- List items -->
-                    <div ng-if="v.category === 'list'">
-                      <div style="margin-bottom: 6px;"><strong>List: {{v.name}}</strong> ({{v.length}} items)</div>
-                      <div style="max-height: 200px; overflow-y: auto; border: 1px solid #ddd; background: #fff;">
-                        <table class="table table-bordered table-condensed table-striped" style="margin-bottom: 0; font-size: 11px;">
-                          <thead><tr style="background: #f0f0f0;"><th style="width: 60px;">Index</th><th style="width: 80px;">Type</th><th>Value</th></tr></thead>
-                          <tbody>
-                            <tr ng-repeat="item in v.items">
-                              <td style="font-family: monospace; font-weight: bold;">[{{item.index}}]</td>
-                              <td><span class="label label-default">{{item.type}}</span></td>
-                              <td style="font-family: monospace;">{{item.repr}}</td>
-                            </tr>
-                          </tbody>
-                        </table>
-                      </div>
-                    </div>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
+          <div style="float:right; margin-right: 3px;">
+            <button ng-click="sendUserInputClick(userInputData, 'idFooterUserInput')" class="btn btn-default btn-xs">
+              <span class="glyphicon glyphicon-console"></span> Send
+            </button>
           </div>
         </div>
       </div>

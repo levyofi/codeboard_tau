@@ -275,8 +275,7 @@ app.controller('IdeCtrl',
               var parsed = JSON.parse(jsonStr);
               $scope.watchVariables = parsed.variables || [];
               $scope.watchStatus = 'done';
-              // Automatically switch to watch tab
-              $scope.activeBottomTab = 'watch';
+              $scope.expandWatchPanel();
               $scope.$applyAsync();
               return true;
             }
@@ -472,7 +471,7 @@ app.controller('IdeCtrl',
           setOutput('Running with Debug & Variables Watch...\n', false);
           $scope.watchStatus = 'running';
           $scope.watchVariables = [];
-          $scope.activeBottomTab = 'watch';
+          $scope.expandWatchPanel();
         } else {
           setOutput('Waiting for results...', false);
         }
@@ -800,8 +799,10 @@ app.controller('IdeCtrl',
             if (kSplitter) {
               if ($scope.teachingMode.isPresentation) {
                 kSplitter.collapse('#ideTreeviewPartOfMiddlePart');
+                kSplitter.collapse('#ideWatchPartOfMiddlePart');
               } else {
                 kSplitter.expand('#ideTreeviewPartOfMiddlePart');
+                kSplitter.expand('#ideWatchPartOfMiddlePart');
               }
             }
           }
@@ -874,6 +875,48 @@ app.controller('IdeCtrl',
       $scope.watchFilterText = '';
       $scope.watchTypeFilter = 'all'; // 'all', 'dataframe', 'dict', 'list'
       $scope.selectedDataFrame = null;
+
+      $scope.expandWatchPanel = function() {
+        try {
+          var splitterElem = document.getElementById('ideMiddleHorizontalSplitter');
+          if (splitterElem && window.jQuery) {
+            var kSplitter = window.jQuery(splitterElem).data('kendoSplitter');
+            if (kSplitter) {
+              kSplitter.expand('#ideWatchPartOfMiddlePart');
+            }
+          }
+        } catch (e) {
+          $log.warn('Could not expand watch panel:', e);
+        }
+      };
+
+      $scope.collapseWatchPanel = function() {
+        try {
+          var splitterElem = document.getElementById('ideMiddleHorizontalSplitter');
+          if (splitterElem && window.jQuery) {
+            var kSplitter = window.jQuery(splitterElem).data('kendoSplitter');
+            if (kSplitter) {
+              kSplitter.collapse('#ideWatchPartOfMiddlePart');
+            }
+          }
+        } catch (e) {
+          $log.warn('Could not collapse watch panel:', e);
+        }
+      };
+
+      $scope.toggleWatchPanel = function() {
+        try {
+          var splitterElem = document.getElementById('ideMiddleHorizontalSplitter');
+          if (splitterElem && window.jQuery) {
+            var kSplitter = window.jQuery(splitterElem).data('kendoSplitter');
+            if (kSplitter) {
+              kSplitter.toggle('#ideWatchPartOfMiddlePart');
+            }
+          }
+        } catch (e) {
+          $log.warn('Could not toggle watch panel:', e);
+        }
+      };
 
       $scope.setActiveBottomTab = function(tab) {
         $scope.activeBottomTab = tab;
@@ -1112,9 +1155,13 @@ app.controller('IdeCtrl',
             if(!($scope.disabledActions.compile)) {
               $log.debug('Debug & Variables Watch requested');
               ideState.actionAllowsForStopping = true;
+              $scope.expandWatchPanel();
               compileProject(false, true);
               $scope.ace.editor.focus();
             }
+            break;
+          case ('toggleWatchPanel'):
+            $scope.toggleWatchPanel();
             break;
           case ('compile_clean'):
             if(!($scope.disabledActions.compile)) {

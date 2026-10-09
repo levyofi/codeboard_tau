@@ -214,3 +214,51 @@
   box-sizing: border-box;
 }
 
+/* Right-side Variables Watch Panel */
+#ideWatchPartOfMiddlePart {
+  background-color: #ffffff;
+  overflow: hidden !important;
+}
+
+.ideWatchHeader {
+  height: 38px;
+  background-color: #f5f5f5;
+  border-bottom: 1px solid #dcdcdc;
+  padding: 6px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.ideWatchToolbar {
+  background-color: #fafafa;
+  border-bottom: 1px solid #e5e5e5;
+  padding: 6px 8px;
+}
+
+.ideWatchContent {
+  position: absolute;
+  top: 96px;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 8px;
+  background-color: #fdfdfd;
+}
+
+.glyphicon-spin {
+  -webkit-animation: spin 1s infinite linear;
+  animation: spin 1s infinite linear;
+}
+@-webkit-keyframes spin {
+  0% { -webkit-transform: rotate(0deg); }
+  100% { -webkit-transform: rotate(359deg); }
+}
+@keyframes spin {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(359deg); }
+}
+
+
