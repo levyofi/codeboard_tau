@@ -248,16 +248,9 @@ class CoboInteractiveDebugger(bdb.Bdb):
 
         lineno = frame.f_lineno
 
-        # If no initial breakpoints were set, continue until completion (runs like Debug/Watch)
-        # If initial breakpoints were set, run until the first breakpoint
+        # Always stop on the first executable line and wait for user command (continue, step over, step into)
         if not self.has_started:
             self.has_started = True
-            if not self.initial_breakpoints:
-                self.set_continue()
-                return
-            elif lineno not in self.initial_breakpoints:
-                self.set_continue()
-                return
 
         # Snapshot scope
         scope = dict(frame.f_globals)
