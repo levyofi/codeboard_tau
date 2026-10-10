@@ -251,12 +251,20 @@ def main():
     # Execute user code
     captured_scope = {}
     sys.argv = [target_path]
+    had_error = False
+    error_info = None
+
     try:
         captured_scope = runpy.run_path(target_path, run_name='__main__')
     except BaseException as e:
         if isinstance(e, SystemExit) and e.code in (0, None):
             pass
         else:
+            had_error = True
+            error_info = {
+                'type': type(e).__name__,
+                'message': str(e)
+            }
             traceback.print_exc(file=sys.stderr)
             sys.stderr.flush()
             # Search traceback for the user script frame
@@ -288,7 +296,8 @@ def main():
         'sys', 'os', 'json', 'types', 'traceback', 'runpy',
         'CoboJsonEncoder', 'inspect_variable', 'main', 'target_path',
         'target_file', 'target_clean', 'cobo_json_path', 'script_dir',
-        'project_dir', 'setup_cobo_environment', 'cobo_open', 'orig_open'
+        'project_dir', 'setup_cobo_environment', 'cobo_open', 'orig_open',
+        'had_error', 'error_info'
     }
 
     for var_name, var_val in captured_scope.items():
@@ -311,7 +320,12 @@ def main():
     sys.stderr.flush()
 
     try:
-        payload = json.dumps({'variables': variables, 'count': len(variables)}, cls=CoboJsonEncoder)
+        payload = json.dumps({
+            'variables': variables,
+            'count': len(variables),
+            'hadError': had_error,
+            'error': error_info
+        }, cls=CoboJsonEncoder)
         b64_payload = base64.b64encode(payload.encode('utf-8')).decode('ascii')
         sys.stdout.write(f"<<<COBO_WATCH_DATA_B64:{b64_payload}>>>\n")
         sys.stdout.flush()

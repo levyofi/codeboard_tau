@@ -721,9 +721,7 @@ services.factory('ProjectFactory', ['$http', '$routeParams', '$q', '$log', 'Proj
     var compileProject = function (runCleanCompile, isDebugWatch, isDebugInteractive, debugBreakpoints) {
 
       var payload = getPayloadForCompilation(runCleanCompile);
-      if (isDebugWatch) {
-        payload.debugWatch = true;
-      }
+      payload.debugWatch = true;
       if (isDebugInteractive) {
         payload.debugInteractive = true;
         payload.debugBreakpoints = Array.isArray(debugBreakpoints) ? debugBreakpoints : [];

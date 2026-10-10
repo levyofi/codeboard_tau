@@ -283,4 +283,91 @@
             </div>
         </div>
     </div>
+
+    <!-- AI Pedagogical Tutor Analytics (Owners & TAs Only) -->
+    <div class="row projectStats-row-spacing">
+        <div class="col-md-12">
+            <div class="panel panel-info">
+                <div class="panel-heading" style="display: flex; justify-content: space-between; align-items: center;">
+                    <h3 class="panel-title" style="font-weight: bold;">
+                        <span class="glyphicon glyphicon-education"></span> AI Pedagogical Tutor Usage (Teaching Staff Only)
+                    </h3>
+                    <div>
+                        <a ng-href="{{exportAiCsvUrl}}" class="btn btn-xs btn-primary" title="Export CSV for grading & research">
+                            <span class="glyphicon glyphicon-download-alt"></span> Export CSV
+                        </a>
+                    </div>
+                </div>
+                <div class="panel-body">
+                    <div ng-show="isLoadingAiStats">
+                        <h4><span class="glyphicon glyphicon-refresh projectStats-load-icon-animate"></span> Loading AI analytics...</h4>
+                    </div>
+
+                    <div ng-show="!isLoadingAiStats && (!aiStats || aiStats.totalRequests === 0)">
+                        <p class="text-muted" style="margin-bottom: 0;">No AI Tutor interactions have been recorded for this project yet.</p>
+                    </div>
+
+                    <div ng-show="!isLoadingAiStats && aiStats && aiStats.totalRequests > 0">
+                        <!-- Summary Metric Badges -->
+                        <div class="row text-center" style="margin-bottom: 20px;">
+                            <div class="col-xs-3">
+                                <div class="well well-sm" style="margin-bottom: 0;">
+                                    <h2 style="margin: 0; color: #31708f; font-weight: bold;">{{aiStats.totalRequests}}</h2>
+                                    <small class="text-muted">Total AI Queries</small>
+                                </div>
+                            </div>
+                            <div class="col-xs-3">
+                                <div class="well well-sm" style="margin-bottom: 0;">
+                                    <h2 style="margin: 0; color: #3c763d; font-weight: bold;">{{aiStats.uniqueStudents}}</h2>
+                                    <small class="text-muted">Unique Students</small>
+                                </div>
+                            </div>
+                            <div class="col-xs-3">
+                                <div class="well well-sm" style="margin-bottom: 0;">
+                                    <h2 style="margin: 0; color: #8a6d3b; font-weight: bold;">{{aiStats.actionBreakdown.hint_ladder || 0}}</h2>
+                                    <small class="text-muted">Hint Ladders</small>
+                                </div>
+                            </div>
+                            <div class="col-xs-3">
+                                <div class="well well-sm" style="margin-bottom: 0;">
+                                    <h2 style="margin: 0; color: #a94442; font-weight: bold;">{{(aiStats.actionBreakdown.quiz || 0) + (aiStats.actionBreakdown.predict_output || 0)}}</h2>
+                                    <small class="text-muted">Quizzes Taken</small>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Top Errors Table -->
+                        <div class="row">
+                            <div class="col-md-6" ng-if="aiStats.topErrors && aiStats.topErrors.length">
+                                <h4>Top Errors Encountered by Students</h4>
+                                <table class="table table-striped table-condensed">
+                                    <thead><tr><th>Error Type</th><th>Occurrences</th></tr></thead>
+                                    <tbody>
+                                        <tr ng-repeat="err in aiStats.topErrors">
+                                            <td><span class="label label-danger">{{err.errorType}}</span></td>
+                                            <td><strong>{{err.count}}</strong></td>
+                                        </tr>
+                                    </tbody>
+                                </table>
+                            </div>
+
+                            <!-- Student Breakdown Table -->
+                            <div class="col-md-6" ng-if="aiStats.studentUsage && aiStats.studentUsage.length">
+                                <h4>Student Activity Breakdown</h4>
+                                <table class="table table-striped table-condensed">
+                                    <thead><tr><th>Student</th><th>AI Requests</th></tr></thead>
+                                    <tbody>
+                                        <tr ng-repeat="st in aiStats.studentUsage | limitTo:15">
+                                            <td><strong>{{st.userName}}</strong></td>
+                                            <td><span class="badge" style="background: #31708f;">{{st.requestCount}}</span></td>
+                                        </tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
 </div>

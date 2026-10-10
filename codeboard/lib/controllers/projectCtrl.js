@@ -882,9 +882,9 @@ var _runActionOnProject = function (req, res) {
   // the actions that should be performed
   var action = data.action;
 
-  // inject cobo_watch or cobo_debug if debugWatch or debugInteractive is requested for Python
-  if (action === 'compile' && (data.debugWatch || data.debugInteractive) && (data.language === 'Python' || data.language === 'Python-UnitTest')) {
-    delete data.id; // force fresh run for debug session
+  // inject cobo_watch or cobo_debug for Python (both regular run and debug sessions)
+  if (action === 'compile' && (data.language === 'Python' || data.language === 'Python-UnitTest')) {
+    delete data.id; // force fresh run so watch variables and output are always cleanly captured
     _injectDebugWatch(data);
   }
 

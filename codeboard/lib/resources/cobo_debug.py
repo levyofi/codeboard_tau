@@ -400,6 +400,9 @@ def main():
         '__builtins__': __builtins__
     }
 
+    had_error = False
+    error_info = None
+
     try:
         dbg.run(compiled, scope, scope)
     except bdb.BdbQuit:
@@ -408,6 +411,11 @@ def main():
         if isinstance(e, SystemExit) and e.code in (0, None):
             pass
         else:
+            had_error = True
+            error_info = {
+                'type': type(e).__name__,
+                'message': str(e)
+            }
             traceback.print_exc(file=sys.stderr)
             sys.stderr.flush()
     finally:
@@ -427,7 +435,8 @@ def main():
             'project_dir', 'setup_cobo_environment', 'cobo_open', 'orig_open',
             'snap_bp', 'executable_lines', 'initial_breakpoints', 'snapped_breakpoints',
             'dbg', 'compiled', 'code_str', 'target_path', 'target_file', 'config_path',
-            'config_obj', 'scope', 'final_scope', 'CoboInteractiveDebugger', 'dis'
+            'config_obj', 'scope', 'final_scope', 'CoboInteractiveDebugger', 'dis',
+            'had_error', 'error_info'
         }
 
         final_vars = []
@@ -444,7 +453,9 @@ def main():
         final_vars.sort(key=lambda x: (type_priority.get(x.get('category'), 7), x.get('name', '')))
 
         finish_data = {
-            'exitCode': 0,
+            'exitCode': 1 if had_error else 0,
+            'hadError': had_error,
+            'error': error_info,
             'variables': final_vars,
             'count': len(final_vars)
         }

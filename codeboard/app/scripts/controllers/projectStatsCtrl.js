@@ -517,6 +517,35 @@ angular.module('codeboardApp')
         }
       };
 
+      // --------------------------------------------------------
+      // AI Tutor Analytics (Owners & TAs Only)
+      // --------------------------------------------------------
+      $scope.aiStats = null;
+      $scope.isLoadingAiStats = true;
+      $scope.aiDetailsVisible = false;
+
+      $scope.loadAiStats = function() {
+        $scope.isLoadingAiStats = true;
+        $http.get('/api/projects/' + $scope.projectId + '/ai/analytics')
+          .then(function(res) {
+            $scope.isLoadingAiStats = false;
+            $scope.aiStats = res.data;
+          })
+          .catch(function(err) {
+            $scope.isLoadingAiStats = false;
+            $log.warn('Could not load AI analytics:', err);
+          });
+      };
+
+      $scope.toggleAiDetails = function() {
+        $scope.aiDetailsVisible = !$scope.aiDetailsVisible;
+      };
+
+      $scope.exportAiCsvUrl = '/api/projects/' + $scope.projectId + '/ai/analytics/export';
+
+      // Load AI stats on startup
+      $scope.loadAiStats();
+
       // run update the first time the script is parsed
       update();
 }]);

@@ -9,7 +9,8 @@ var index = require('./controllers/index.js'),
   mw = require('./middleware.js'),
   logCtrl = require('./controllers/logCtrl.js'),
   roleCtrl = require('./controllers/roleCtrl.js'),
-  supportCtrl = require('./controllers/supportCtrl.js');
+  supportCtrl = require('./controllers/supportCtrl.js'),
+  aiCtrl = require('./controllers/aiCtrl.js');
 
 
 var db = require('./models/index.js');
@@ -138,6 +139,21 @@ module.exports = function(app) {
   app.get('/api/log/user/summarySubmitAccess/:projectId', mw.isValidProjectId, mw.isAuth, mw.isOwner, logCtrl.getSubmitPerProjectLogs);
   app.get('/api/log/user/summaryProjectCompilationRunDay/:projectId', mw.isValidProjectId, mw.isAuth, mw.isOwner, logCtrl.getCompilationPerDayLogs); // get the summary of compilation and run per day for a project id
   app.get('/api/log/user/summaryProjectAccessDay/:projectId', mw.isValidProjectId, mw.isAuth, mw.isOwner, logCtrl.getProjectAccessPerDayLogs); // get the summary of user access per day for a project id
+
+
+  /** Routes for AI Pedagogical Tutor **/
+
+  app.post('/api/projects/:projectId/ai/hint-ladder', mw.isValidProjectId, aiCtrl.hintLadder);
+  app.post('/api/projects/:projectId/ai/predict-output', mw.isValidProjectId, aiCtrl.predictOutput);
+  app.post('/api/projects/:projectId/ai/quiz', mw.isValidProjectId, aiCtrl.quiz);
+  app.post('/api/projects/:projectId/ai/quiz/evaluate', mw.isValidProjectId, aiCtrl.evaluateQuiz);
+  app.post('/api/projects/:projectId/ai/run-and-explain', mw.isValidProjectId, aiCtrl.runAndExplain);
+  app.post('/api/projects/:projectId/ai/chat', mw.isValidProjectId, aiCtrl.chat);
+
+  /** AI Tutor Analytics & Reporting (STRICTLY for Owners and TAs only) **/
+  app.get('/api/projects/:projectId/ai/analytics', mw.isValidProjectId, mw.isAuth, mw.isOwnerOrTa, aiCtrl.getProjectAiAnalytics);
+  app.get('/api/projects/:projectId/ai/logs', mw.isValidProjectId, mw.isAuth, mw.isOwnerOrTa, aiCtrl.getProjectAiLogs);
+  app.get('/api/projects/:projectId/ai/analytics/export', mw.isValidProjectId, mw.isAuth, mw.isOwnerOrTa, aiCtrl.exportProjectAiAnalyticsCsv);
 
 
   /** Routes for the support and debugging functionality */

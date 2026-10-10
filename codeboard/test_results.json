@@ -1,0 +1,674 @@
+{
+  "projects": [
+    {
+      "id": 177999,
+      "name": "Plots_sandbox",
+      "language": "Python",
+      "tests": {
+        "cleanHint": "PASS",
+        "errorHint": "PASS",
+        "sliceExplain": "PASS",
+        "quizQ1": "PASS",
+        "quizQ2_dedup": "PASS"
+      },
+      "mainFile": "main.py",
+      "codeLines": 23,
+      "runtimeResult": {
+        "type": "statement",
+        "summary": "Statement executed successfully"
+      },
+      "q1_text": "How can you filter the data to only include values of s greater than 1.5?",
+      "q2_text": "How can you filter df_names to select rows where count is greater than 100?"
+    },
+    {
+      "id": 182478,
+      "name": "table_weather",
+      "language": "Python",
+      "tests": {
+        "cleanHint": "PASS",
+        "errorHint": "PASS",
+        "sliceExplain": "PASS",
+        "quizQ1": "PASS",
+        "quizQ2_dedup": "PASS"
+      },
+      "mainFile": "main.py",
+      "codeLines": 15,
+      "runtimeResult": {
+        "type": "list",
+        "length": 12,
+        "summary": "list with 12 items: [13.9, 14.4, 16.4, 19.2, 21.8, 24.8, 27.0, 27.8, 26.5, 23.7, 19.6, 15.9]"
+      },
+      "q1_text": "How can you filter df to only include rows where month is greater than 100?",
+      "q2_text": "How can you add a new column 'Average' to df that calculates the average temperature for each month?"
+    },
+    {
+      "id": 182493,
+      "name": "aggregations_names",
+      "language": "Python",
+      "tests": {
+        "cleanHint": "PASS",
+        "errorHint": "PASS",
+        "sliceExplain": "PASS",
+        "quizQ1": "PASS",
+        "quizQ2_dedup": "PASS"
+      },
+      "mainFile": "main.py",
+      "codeLines": 33,
+      "runtimeResult": {
+        "type": "statement",
+        "summary": "Statement executed successfully"
+      },
+      "q1_text": "How can you filter df_names to only include rows where name is greater than 100?",
+      "q2_text": "How can you add a new column 'age' to df_names with values set to 10 for all rows?"
+    },
+    {
+      "id": 182653,
+      "name": "merge_tables",
+      "language": "Python",
+      "tests": {
+        "cleanHint": "PASS",
+        "errorHint": "PASS",
+        "sliceExplain": "PASS",
+        "quizQ1": "PASS",
+        "quizQ2_dedup": "PASS"
+      },
+      "mainFile": "main.py",
+      "codeLines": 25,
+      "runtimeResult": {
+        "type": "statement",
+        "summary": "Statement executed successfully"
+      },
+      "q1_text": "How can you filter the students_table to only include students from the 'phython for life sciences' class?",
+      "q2_text": "How can you add a new column 'greeting' to the students_table that greets each student?"
+    },
+    {
+      "id": 188626,
+      "name": "create_table",
+      "language": "Python",
+      "tests": {
+        "cleanHint": "PASS",
+        "errorHint": "PASS",
+        "sliceExplain": "PASS",
+        "quizQ1": "PASS",
+        "quizQ2_dedup": "PASS"
+      },
+      "mainFile": "main.py",
+      "codeLines": 16,
+      "q1_text": "How can you filter table to only include rows where veg_cover is greater than 50?",
+      "q2_text": "How can you add a new column 'new_col' to the table that contains the product of 'veg_cover' and 'temperature'?"
+    },
+    {
+      "id": 189614,
+      "name": "table_finds",
+      "language": "Python",
+      "tests": {
+        "cleanHint": "PASS",
+        "errorHint": "PASS",
+        "sliceExplain": "PASS",
+        "quizQ1": "PASS",
+        "quizQ2_dedup": "PASS"
+      },
+      "mainFile": "main.py",
+      "codeLines": 32,
+      "runtimeResult": {
+        "type": "statement",
+        "summary": "Statement executed successfully"
+      },
+      "q1_text": "How can you filter table to only include rows where id is greater than 1?",
+      "q2_text": "How can you add a new column to the table that calculates the mass in kilograms?"
+    },
+    {
+      "id": 192885,
+      "name": "lab_report",
+      "language": "Python",
+      "tests": {
+        "cleanHint": "PASS",
+        "errorHint": "PASS",
+        "sliceExplain": "PASS",
+        "quizQ1": "PASS",
+        "quizQ2_dedup": "PASS"
+      },
+      "mainFile": "main.py",
+      "codeLines": 4,
+      "runtimeResult": {
+        "type": "statement",
+        "summary": "Statement executed successfully"
+      },
+      "q1_text": "How can you filter df_names to only include rows where count is greater than 100?",
+      "q2_text": "How can you add a new column 'new_col' to df_names with values calculated as the square of the 'count' column?"
+    },
+    {
+      "id": 195072,
+      "name": "alter_table",
+      "language": "Python",
+      "tests": {
+        "cleanHint": "PASS",
+        "errorHint": "PASS",
+        "sliceExplain": "PASS",
+        "quizQ1": "PASS",
+        "quizQ2_dedup": "FAIL"
+      },
+      "mainFile": "main.py",
+      "codeLines": 77,
+      "q1_text": "How can you filter table to only include rows where temperature is greater than 30?",
+      "q2_text": "How can you filter table to only include rows where temperature is greater than 30?"
+    },
+    {
+      "id": 195132,
+      "name": "table_find_exer",
+      "language": "Python",
+      "tests": {
+        "cleanHint": "PASS",
+        "errorHint": "PASS",
+        "sliceExplain": "PASS",
+        "quizQ1": "PASS",
+        "quizQ2_dedup": "PASS"
+      },
+      "mainFile": "main.py",
+      "codeLines": 12,
+      "q1_text": "How can you filter table to only include rows where GS48 is greater than 100?",
+      "q2_text": "How can you add a new column 'density' to the table that calculates the mass divided by length?"
+    },
+    {
+      "id": 195140,
+      "name": "table_sort_ex",
+      "language": "Python",
+      "tests": {
+        "cleanHint": "PASS",
+        "errorHint": "PASS",
+        "sliceExplain": "PASS",
+        "quizQ1": "PASS",
+        "quizQ2_dedup": "PASS"
+      },
+      "mainFile": "main.py",
+      "codeLines": 19,
+      "runtimeResult": {
+        "type": "statement",
+        "summary": "Statement executed successfully"
+      },
+      "q1_text": "How can you filter df to only include rows where month is greater than 10?",
+      "q2_text": "How can you add a new column 'Average_Temp' to df that calculates the average temperature of Tel Aviv and Jerusalem for each month?"
+    },
+    {
+      "id": 195542,
+      "name": "files_and_tables",
+      "language": "Python",
+      "tests": {
+        "cleanHint": "PASS",
+        "errorHint": "PASS",
+        "sliceExplain": "PASS",
+        "quizQ1": "PASS",
+        "quizQ2_dedup": "PASS"
+      },
+      "mainFile": "main.py",
+      "codeLines": 19,
+      "runtimeResult": {
+        "type": "statement",
+        "summary": "Statement executed successfully"
+      },
+      "q1_text": "How can you filter table to only include rows where Value is greater than 100?",
+      "q2_text": "How can you add a new column 'Status' to the table that indicates if the temperature is 'Low' or 'High'?"
+    },
+    {
+      "id": 196631,
+      "name": "merge_tables_ex",
+      "language": "Python",
+      "tests": {
+        "cleanHint": "PASS",
+        "errorHint": "PASS",
+        "sliceExplain": "PASS",
+        "quizQ1": "PASS",
+        "quizQ2_dedup": "PASS"
+      },
+      "mainFile": "main.py",
+      "codeLines": 32,
+      "q1_text": "How can you filter the students_table to only include students from the 'phython for life sciences' class?",
+      "q2_text": "How can you add a new column 'status' to the students_table indicating if the student is in the 'phython for life sciences' class?"
+    },
+    {
+      "id": 199217,
+      "name": "create_table_ex",
+      "language": "Python",
+      "tests": {
+        "cleanHint": "PASS",
+        "errorHint": "PASS",
+        "sliceExplain": "PASS",
+        "quizQ1": "PASS",
+        "quizQ2_dedup": "PASS"
+      },
+      "mainFile": "main.py",
+      "codeLines": 4,
+      "runtimeResult": {
+        "type": "statement",
+        "summary": "Statement executed successfully"
+      },
+      "q1_text": "How can you filter df_names to only include rows where count is greater than 100?",
+      "q2_text": "How can you add a new column 'age_group' to df_names based on the 'age' column?"
+    },
+    {
+      "id": 200663,
+      "name": "table_weather_all",
+      "language": "Python",
+      "tests": {
+        "cleanHint": "PASS",
+        "errorHint": "PASS",
+        "sliceExplain": "PASS",
+        "quizQ1": "PASS",
+        "quizQ2_dedup": "FAIL"
+      },
+      "mainFile": "main.py",
+      "codeLines": 51,
+      "q1_text": "How can you filter df to only include rows where the temperature in Jerusalem is greater than 15 degrees?",
+      "q2_text": "How can you filter df to only include rows where the temperature in Jerusalem is greater than 15 degrees?"
+    },
+    {
+      "id": 204833,
+      "name": "exam_testing",
+      "language": "Python",
+      "tests": {
+        "cleanHint": "PASS",
+        "errorHint": "PASS",
+        "sliceExplain": "PASS",
+        "quizQ1": "PASS",
+        "quizQ2_dedup": "PASS"
+      },
+      "mainFile": "main.py",
+      "codeLines": 11,
+      "q1_text": "How can you filter multiplication_df to only include rows where 1 is greater than 100?",
+      "q2_text": "How can you add a new column 'Square' to multiplication_df that contains the square of the '1' column?"
+    },
+    {
+      "id": 490393,
+      "name": "try",
+      "language": "Python",
+      "tests": {
+        "cleanHint": "PASS",
+        "errorHint": "PASS",
+        "sliceExplain": "PASS",
+        "quizQ1": "PASS",
+        "quizQ2_dedup": "PASS"
+      },
+      "mainFile": "main.py",
+      "codeLines": 16,
+      "runtimeResult": {
+        "type": "statement",
+        "summary": "Statement executed successfully"
+      },
+      "q1_text": "How can you filter df to only include rows where month is greater than 100?",
+      "q2_text": "How can you add a new column to df that calculates the average temperature between Tel Aviv and Jerusalem for each month?"
+    },
+    {
+      "id": 1000000,
+      "name": "try_run",
+      "language": "Python",
+      "tests": {
+        "cleanHint": "PASS",
+        "errorHint": "PASS",
+        "sliceExplain": "PASS",
+        "quizQ1": "PASS",
+        "quizQ2_dedup": "FAIL"
+      },
+      "mainFile": "main.py",
+      "codeLines": 4,
+      "runtimeResult": {
+        "type": "statement",
+        "summary": "Statement executed successfully"
+      },
+      "q1_text": "How can you filter df_names to only include rows where count is greater than 100?",
+      "q2_text": "How can you filter df_names to only include rows where count is greater than 100?"
+    },
+    {
+      "id": 1000001,
+      "name": "plot_hist",
+      "language": "Python",
+      "tests": {
+        "cleanHint": "PASS",
+        "errorHint": "PASS",
+        "sliceExplain": "PASS",
+        "quizQ1": "PASS",
+        "quizQ2_dedup": "PASS"
+      },
+      "mainFile": "main.py",
+      "codeLines": 4,
+      "runtimeResult": {
+        "type": "statement",
+        "summary": "Statement executed successfully"
+      },
+      "q1_text": "How can you filter df_names to only include rows where count is greater than 100?",
+      "q2_text": "How can you add a new column 'age' to df_names with all values set to 25?"
+    },
+    {
+      "id": 1000002,
+      "name": "try-test",
+      "language": "Python-UnitTest",
+      "tests": {
+        "cleanHint": "PASS",
+        "errorHint": "PASS",
+        "sliceExplain": "PASS",
+        "quizQ1": "PASS",
+        "quizQ2_dedup": "PASS"
+      },
+      "mainFile": "main.py",
+      "codeLines": 17,
+      "q1_text": "How can you modify the student's code to print the maximum element in a list of numbers?",
+      "q2_text": "How can you filter df_names to only include rows where count is greater than 100?"
+    },
+    {
+      "id": 1000004,
+      "name": "exercise 4 - functions - tests",
+      "language": "Python-UnitTest",
+      "tests": {
+        "cleanHint": "PASS",
+        "errorHint": "PASS",
+        "sliceExplain": "PASS",
+        "quizQ1": "PASS",
+        "quizQ2_dedup": "PASS"
+      },
+      "mainFile": "main.py",
+      "codeLines": 60,
+      "q1_text": "How can you filter df_names to only include rows where count is greater than 100?",
+      "q2_text": "How can you add a new column 'is_essential' to df_names that indicates whether the count is greater than 50?"
+    }
+  ],
+  "loopsAndConditions": [
+    {
+      "name": "Loop Case 1: For Loop with Filtering Condition & String Transformation",
+      "tests": {
+        "cleanHint": "PASS",
+        "errorHint": "PASS",
+        "sliceExplain": "PASS",
+        "quizQ1": "PASS",
+        "quizQ2_dedup": "PASS"
+      },
+      "hintExplanation": "- Core Issue: The error occurs because the code attempts to call the `upper()` method on an integer, which is not valid. This happens when a word in the list has a length greater than 4.\n- Syntax Scaffold:\n  ```python\n  # Example of using upper() method\n  word = \"apple\"\n  upper_word = word.upper()\n  print(upper_word)  # Output: APPLE\n  ```\n- What to Do:\n  - Check the length of each word before calling `upper()`.\n  - Use an `if` statement to ensure the word length is less than or equal to 4 before applying `upper()`.\n  - Alternatively, use a list comprehension for a more concise solution.",
+      "sliceExplanation": "- The line `short_words.append(w.upper())` is intended to add the uppercase version of a word to the list `short_words`.\n- It takes the variable `w`, which is a word from the list `words`, and converts it to uppercase using the `upper()` method.\n- The result is then appended to the list `short_words`.\n- However, there is an error in the code: the line is not indented properly. In Python, indentation is crucial as it defines the blocks of code that belong to a specific statement or loop.",
+      "q1": {
+        "question": "How can you filter df_names to only include rows where name is greater than 100?",
+        "options": [
+          {
+            "id": "A",
+            "text": "df_names[df_names['name'] > 100]"
+          },
+          {
+            "id": "B",
+            "text": "df_names.filter('name' > 100)"
+          },
+          {
+            "id": "C",
+            "text": "df_names.where('name' > 100)"
+          },
+          {
+            "id": "D",
+            "text": "df_names.select(df_names['name'] > 100)"
+          }
+        ],
+        "correctOption": "A",
+        "explanation": "Boolean indexing df[condition] is standard in pandas.\nfilter() or where() do not select row slices conditionally."
+      },
+      "q2": {
+        "question": "How can you add a new column 'is_popular' to df_names that indicates if the count is greater than 50?",
+        "options": [
+          {
+            "id": "A",
+            "text": "df_names['is_popular'] = df_names['count'] > 50"
+          },
+          {
+            "id": "B",
+            "text": "df_names.assign(is_popular=df_names['count'] > 50)"
+          },
+          {
+            "id": "C",
+            "text": "df_names.is_popular = df_names['count'] > 50"
+          },
+          {
+            "id": "D",
+            "text": "df_names['is_popular'] = df_names['count'] < 50"
+          }
+        ],
+        "correctOption": "A"
+      }
+    },
+    {
+      "name": "Loop Case 2: While Loop with Counter & Early Break Condition",
+      "tests": {
+        "cleanHint": "PASS",
+        "errorHint": "PASS",
+        "sliceExplain": "PASS",
+        "quizQ1": "PASS",
+        "quizQ2_dedup": "PASS"
+      },
+      "hintExplanation": "- Core Issue: The error is due to an unexpected indentation at line 6. Python uses indentation to define the blocks of code within loops and conditionals.\n- Syntax Scaffold:\n  ```python\n  if condition:\n      # code block\n  ```\n- What to Do:\n  - Check the indentation of the line after `if count == 16: break`.\n  - Ensure that the code block under the `if` statement is indented by 4 spaces or a tab.\n  - Review the entire loop to make sure all code blocks are properly indented.",
+      "runtimeResult": null,
+      "sliceExplanation": "- **Line 5**: `count *= 2`\n- **Inputs**: The variable `count` holds the current value.\n- **Operations**: The line multiplies the current value of `count` by 2 and assigns the result back to `count`.\n- **Resulting Value/State**: The value of `count` is doubled. If `count` was 1 before this line, it becomes 2. If it was 2, it becomes 4, and so on.",
+      "q1": {
+        "question": "How can you filter df_names to only include rows where name is greater than 100?",
+        "options": [
+          {
+            "id": "A",
+            "text": "df_names[df_names['name'] > 100]"
+          },
+          {
+            "id": "B",
+            "text": "df_names.filter('name' > 100)"
+          },
+          {
+            "id": "C",
+            "text": "df_names.where('name' > 100)"
+          },
+          {
+            "id": "D",
+            "text": "df_names.select(df_names['name'] > 100)"
+          }
+        ],
+        "correctOption": "A",
+        "explanation": "Boolean indexing df[condition] is standard in pandas.\nfilter() or where() do not select row slices conditionally."
+      },
+      "q2": {
+        "question": "How can you add a new column 'age' to df_names where age is 10 for all rows?",
+        "options": [
+          {
+            "id": "A",
+            "text": "df_names['age'] = 10"
+          },
+          {
+            "id": "B",
+            "text": "df_names = df_names.assign(age=10)"
+          },
+          {
+            "id": "C",
+            "text": "df_names.add_column('age', 10)"
+          },
+          {
+            "id": "D",
+            "text": "df_names['age'] = pd.Series(10, index=df_names.index)"
+          }
+        ],
+        "correctOption": "B"
+      }
+    },
+    {
+      "name": "Loop Case 3: Nested Loop Grid Traversal with Modulo Condition",
+      "tests": {
+        "cleanHint": "PASS",
+        "errorHint": "PASS",
+        "sliceExplain": "PASS",
+        "quizQ1": "PASS",
+        "quizQ2_dedup": "PASS"
+      },
+      "hintExplanation": "- Core Issue: The error indicates that the code is trying to perform a modulo operation (`%`) on a string, which is not allowed. This likely happened because the `grid` list contains strings instead of integers.\n- Syntax Scaffold:\n  ```python\n  # Example of a modulo operation\n  result = 15 % 10\n  print(result)  # Output: 5\n  ```\n- What to Do:\n  - Ensure that all elements in the `grid` list are integers.\n  - Convert any strings to integers before performing the modulo operation.\n  - Double-check the data types of the elements in the `grid` list.",
+      "sliceExplanation": "- The line `div_by_10.append(num)` is intended to add the number `num` to the list `div_by_10`.\n- However, the code encounters an `IndentationError` because it is not properly indented under the `if` statement. This error prevents the line from executing as intended.\n- As a result, the program does not append any numbers to the `div_by_10` list, and it will remain empty when printed.",
+      "q1": {
+        "question": "How can you filter df_names to only include rows where name is greater than 100?",
+        "options": [
+          {
+            "id": "A",
+            "text": "df_names[df_names['name'] > 100]"
+          },
+          {
+            "id": "B",
+            "text": "df_names.filter('name' > 100)"
+          },
+          {
+            "id": "C",
+            "text": "df_names.where('name' > 100)"
+          },
+          {
+            "id": "D",
+            "text": "df_names.select(df_names['name'] > 100)"
+          }
+        ],
+        "correctOption": "A",
+        "explanation": "Boolean indexing df[condition] is standard in pandas.\nfilter() or where() do not select row slices conditionally."
+      },
+      "q2": {
+        "question": "How can you add a new column 'age' to df_names where age is calculated as count * 2?",
+        "options": [
+          {
+            "id": "A",
+            "text": "df_names['age'] = df_names['count'] * 2"
+          },
+          {
+            "id": "B",
+            "text": "df_names.assign(age = df_names['count'] * 2)"
+          },
+          {
+            "id": "C",
+            "text": "df_names['age'] = df_names['count'] / 2"
+          },
+          {
+            "id": "D",
+            "text": "df_names.age = df_names['count'] * 2"
+          }
+        ],
+        "correctOption": "A"
+      }
+    },
+    {
+      "name": "Loop Case 4: Complex Multi-Branch Condition (if / elif / elif / else)",
+      "tests": {
+        "cleanHint": "PASS",
+        "errorHint": "PASS",
+        "sliceExplain": "PASS",
+        "quizQ1": "PASS",
+        "quizQ2_dedup": "PASS"
+      },
+      "hintExplanation": "- Core Issue: The variable `temp` is not defined within the function `categorize`.\n- Syntax Scaffold:\n  ```python\n  def function_name(parameter):\n      # function body\n  ```\n- What to Do:\n  - Define the `temp` variable before calling the `categorize` function.\n  - Pass the `temp` value as an argument when calling `categorize`.\n  - Ensure `temp` is defined in the scope where `categorize` is called.",
+      "runtimeResult": {
+        "type": "str",
+        "summary": "'Warm'"
+      },
+      "sliceExplanation": "- The line `current_weather = categorize(25)` calls the function `categorize` with the argument `25`.\n- The function `categorize` evaluates the input temperature `25` against the specified conditions.\n- Since `25` is greater than or equal to `20` but less than `35`, the function assigns the string `'Warm'` to the variable `category`.\n- The function then returns the string `'Warm'`.\n- The returned value `'Warm'` is assigned to the variable `current_weather`.\n- The `print(current_weather)` statement outputs the value of `current_weather`, which is `'Warm'`.",
+      "q1": {
+        "question": "How can you filter df_names to only include rows where name is greater than 100?",
+        "options": [
+          {
+            "id": "A",
+            "text": "df_names[df_names['name'] > 100]"
+          },
+          {
+            "id": "B",
+            "text": "df_names.filter('name' > 100)"
+          },
+          {
+            "id": "C",
+            "text": "df_names.where('name' > 100)"
+          },
+          {
+            "id": "D",
+            "text": "df_names.select(df_names['name'] > 100)"
+          }
+        ],
+        "correctOption": "A",
+        "explanation": "Boolean indexing df[condition] is standard in pandas.\nfilter() or where() do not select row slices conditionally."
+      },
+      "q2": {
+        "question": "How can you add a new column 'age' to df_names where the value is 10 for all rows?",
+        "options": [
+          {
+            "id": "A",
+            "text": "df_names['age'] = 10"
+          },
+          {
+            "id": "B",
+            "text": "df_names.assign(age=10)"
+          },
+          {
+            "id": "C",
+            "text": "df_names.insert(2, 'age', 10)"
+          },
+          {
+            "id": "D",
+            "text": "df_names['age'] = df_names['count'] + 5"
+          }
+        ],
+        "correctOption": "B"
+      }
+    },
+    {
+      "name": "Loop Case 5: Loop with Division by Zero Exception Inside Branch",
+      "tests": {
+        "cleanHint": "PASS",
+        "errorHint": "PASS",
+        "sliceExplain": "PASS",
+        "quizQ1": "PASS",
+        "quizQ2_dedup": "PASS"
+      },
+      "hintExplanation": "- Core Issue: The code attempts to perform integer division by zero when `n` is `0`.\n- Syntax Scaffold:\n  ```python\n  result = 1000 // n\n  ```\n- What to Do:\n  - Check if `n` is zero before performing the division.\n  - Use a conditional statement to skip the division if `n` is zero.\n  - Alternatively, handle the division by zero using a try-except block.",
+      "sliceExplanation": "- The line `val = 1000 // n` is part of a loop that iterates over each element `n` in the list `numbers`.\n- For each `n`, it calculates the integer division of 1000 by `n` and assigns the result to the variable `val`.\n- The `//` operator performs integer division, meaning it returns the largest whole number less than or equal to the division result.\n- The calculated `val` is then appended to the list `ratios`.\n- The line is correctly indented, which is essential for Python to recognize it as part of the loop body.",
+      "q1": {
+        "question": "How can you filter df_names to only include rows where name is greater than 100?",
+        "options": [
+          {
+            "id": "A",
+            "text": "df_names[df_names['name'] > 100]"
+          },
+          {
+            "id": "B",
+            "text": "df_names.filter('name' > 100)"
+          },
+          {
+            "id": "C",
+            "text": "df_names.where('name' > 100)"
+          },
+          {
+            "id": "D",
+            "text": "df_names.select(df_names['name'] > 100)"
+          }
+        ],
+        "correctOption": "A",
+        "explanation": "Boolean indexing df[condition] is standard in pandas.\nfilter() or where() do not select row slices conditionally."
+      },
+      "q2": {
+        "question": "How can you add a new column 'avg_count' to df_names that calculates the average count for each name?",
+        "options": [
+          {
+            "id": "A",
+            "text": "df_names['avg_count'] = df_names['count'].mean()"
+          },
+          {
+            "id": "B",
+            "text": "df_names['avg_count'] = df_names.groupby('name')['count'].mean()"
+          },
+          {
+            "id": "C",
+            "text": "df_names['avg_count'] = df_names['count'].sum()"
+          },
+          {
+            "id": "D",
+            "text": "df_names['avg_count'] = df_names['count'].max()"
+          }
+        ],
+        "correctOption": "B"
+      }
+    }
+  ],
+  "summary": {
+    "totalProjects": 20,
+    "passedProjects": 17,
+    "totalLoopTests": 5,
+    "passedLoopTests": 5,
+    "totalAssertions": 245,
+    "passedAssertions": 242,
+    "failedAssertions": 3
+  }
+}
