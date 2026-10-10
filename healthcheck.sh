@@ -47,5 +47,5 @@ if [ ${#FAILED_SERVICES[@]} -gt 0 ] || [ "$HTTP_OK" = false ]; then
     docker compose up -d
     echo "[$TIMESTAMP] Recovery command executed."
 else
-    echo "[$TIMESTAMP] OK: All services (codeboard, mantra, kali, mysql, mongo) are healthy."
+    echo "[$TIMESTAMP] OK: All services (codeboard, mantra, kali, mysql, mongo, ollama) are healthy."
 fi
