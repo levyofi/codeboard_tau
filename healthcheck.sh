@@ -18,7 +18,7 @@ chmod 777 /tmp/projects 2>/dev/null || true
 find /tmp/projects -mindepth 1 -maxdepth 1 -mmin +60 -exec rm -rf {} + 2>/dev/null || true
 
 # 3. Check container states
-REQUIRED_SERVICES=("codeboard" "mantra" "kali" "mysql" "mongo")
+REQUIRED_SERVICES=("codeboard" "mantra" "kali" "mysql" "mongo" "ollama")
 FAILED_SERVICES=()
 
 for svc in "${REQUIRED_SERVICES[@]}"; do
