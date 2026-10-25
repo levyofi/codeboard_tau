@@ -176,9 +176,7 @@ var assignRole = function(req, res) {
       queries.push(
         db.sequelize.query(
           'INSERT IGNORE INTO `ProjectsTAs` (`UserId`, `ProjectId`, `createdAt`, `updatedAt`) VALUES (?, ?, NOW(), NOW())',
-          null,
-          { raw: true },
-          [targetUserId, pId]
+          { replacements: [targetUserId, pId], raw: true }
         )
       );
     });
@@ -188,9 +186,7 @@ var assignRole = function(req, res) {
       queries.push(
         db.sequelize.query(
           'DELETE FROM `ProjectsTAs` WHERE `UserId` = ? AND `ProjectId` = ?',
-          null,
-          { raw: true },
-          [targetUserId, pId]
+          { replacements: [targetUserId, pId], raw: true }
         )
       );
     });
@@ -237,9 +233,7 @@ var toggleInstructorTa = function(req, res) {
       return db.sequelize.query(
         'INSERT IGNORE INTO `ProjectsTAs` (`UserId`, `ProjectId`, `createdAt`, `updatedAt`) ' +
         'SELECT ?, po.ProjectId, NOW(), NOW() FROM `ProjectsOwners` po WHERE po.UserId = ?',
-        null,
-        { raw: true },
-        [taId, instructorId]
+        { replacements: [taId, instructorId], raw: true }
       );
     })
     .then(function() {

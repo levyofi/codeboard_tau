@@ -9,6 +9,11 @@ var fs = require('fs'),
   importSrv = require('../services/importSrv.js');
 
 var importZipForUser = function(req, res) {
+  // Prevent socket timeout for large zip imports (10 minutes)
+  if (req.setTimeout) req.setTimeout(600000);
+  if (res.setTimeout) res.setTimeout(600000);
+  if (req.connection && req.connection.setTimeout) req.connection.setTimeout(600000);
+
   var tempZipPath = path.join('/tmp', 'upload_' + Date.now() + '_' + Math.floor(Math.random() * 100000) + '.zip');
   var writeStream = null;
   var fileReceived = false;

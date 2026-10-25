@@ -77,9 +77,7 @@ var setProjectOwner = function(project, userInstance) {
       }
       return db.sequelize.query(
         'INSERT IGNORE INTO `ProjectsOwners` (`UserId`, `ProjectId`, `createdAt`, `updatedAt`) VALUES (?, ?, NOW(), NOW())',
-        null,
-        { raw: true },
-        [userId, project.id]
+        { replacements: [userId, project.id], raw: true }
       );
     })
     .then(function() {
@@ -88,9 +86,7 @@ var setProjectOwner = function(project, userInstance) {
         return db.sequelize.query(
           'INSERT IGNORE INTO `ProjectsTAs` (`UserId`, `ProjectId`, `createdAt`, `updatedAt`) ' +
           'SELECT it.taId, ?, NOW(), NOW() FROM `InstructorTas` it WHERE it.instructorId = ?',
-          null,
-          { raw: true },
-          [project.id, userId]
+          { replacements: [project.id, userId], raw: true }
         ).catch(function(err) {
           console.log('Error auto-assigning TAs in importSrv:', err);
         });
@@ -111,30 +107,93 @@ var detectLanguage = function(projectDir) {
     try {
       var content = fs.readFileSync(codeboardJsonPath, 'utf8');
       var cfg = JSON.parse(content);
-      if (cfg._comment && cfg._comment.indexOf('Python') !== -1) {
-        return 'Python';
+
+      // 1. Direct language property if specified
+      if (cfg.language && typeof cfg.language === 'string') {
+        var lang = cfg.language.trim();
+        if (/python.*unittest/i.test(lang)) {
+          return 'Python-UnitTest';
+        }
+        if (/java.*junit/i.test(lang)) {
+          return 'Java-JUnit';
+        }
+        if (/haskell.*hspec/i.test(lang)) {
+          return 'Haskell-HSpec';
+        }
+        if (/python/i.test(lang)) {
+          if (cfg.DirectoryForTestFiles || cfg.DirectoryForTestSubmissionFiles) {
+            return 'Python-UnitTest';
+          }
+          return 'Python';
+        }
+        if (/java/i.test(lang)) {
+          if (cfg.DirectoryForTestFiles || cfg.DirectoryForTestSubmissionFiles) {
+            return 'Java-JUnit';
+          }
+          return 'Java';
+        }
+        if (/c\+\+/i.test(lang)) return 'C++';
+        if (/c/i.test(lang)) return 'C';
+        if (/haskell/i.test(lang)) return 'Haskell';
+        return lang;
       }
-      if (cfg.language) {
-        return cfg.language;
+
+      // 2. Check _comment field (standard Codeboard export format)
+      if (cfg._comment && typeof cfg._comment === 'string') {
+        var comment = cfg._comment;
+        if (/python.*unittest/i.test(comment)) {
+          return 'Python-UnitTest';
+        }
+        if (/java.*junit/i.test(comment)) {
+          return 'Java-JUnit';
+        }
+        if (/haskell.*hspec/i.test(comment)) {
+          return 'Haskell-HSpec';
+        }
+        if (/python/i.test(comment)) {
+          if (cfg.DirectoryForTestFiles || cfg.DirectoryForTestSubmissionFiles) {
+            return 'Python-UnitTest';
+          }
+          return 'Python';
+        }
+        if (/java/i.test(comment)) {
+          if (cfg.DirectoryForTestFiles || cfg.DirectoryForTestSubmissionFiles) {
+            return 'Java-JUnit';
+          }
+          return 'Java';
+        }
+        if (/c\+\+/i.test(comment)) return 'C++';
+        if (/c project/i.test(comment) || /\bc\b/i.test(comment)) return 'C';
+        if (/haskell/i.test(comment)) return 'Haskell';
+      }
+
+      // 3. Check for test directory properties in config
+      if (cfg.DirectoryForTestFiles || cfg.DirectoryForTestSubmissionFiles) {
+        if (cfg.MainClassForRunning || (cfg.ClassPath && cfg.ClassPath.indexOf('java') !== -1)) {
+          return 'Java-JUnit';
+        }
+        return 'Python-UnitTest';
       }
     } catch (e) {
       // ignore JSON parse error
     }
   }
 
-  // Check file extensions
-  var scanDir = fs.existsSync(path.join(projectDir, 'Root')) ? path.join(projectDir, 'Root') : projectDir;
-  var items = fs.readdirSync(scanDir);
+  // Check file extensions and test folder presence
+  var rootScanDir = fs.existsSync(path.join(projectDir, 'Root')) ? path.join(projectDir, 'Root') : projectDir;
+  var hasTestDir = fs.existsSync(path.join(rootScanDir, 'test')) || fs.existsSync(path.join(rootScanDir, 'testSubmission'));
+
+  var items = fs.readdirSync(rootScanDir);
   for (var i = 0; i < items.length; i++) {
     var ext = path.extname(items[i]).toLowerCase();
-    if (ext === '.py') return 'Python';
-    if (ext === '.java') return 'Java';
+    if (ext === '.py') return hasTestDir ? 'Python-UnitTest' : 'Python';
+    if (ext === '.java') return hasTestDir ? 'Java-JUnit' : 'Java';
     if (ext === '.cpp' || ext === '.cc') return 'C++';
     if (ext === '.c') return 'C';
-    if (ext === '.hs') return 'Haskell';
+    if (ext === '.hs') return hasTestDir ? 'Haskell-HSpec' : 'Haskell';
   }
 
-  return 'Python';
+  return hasTestDir ? 'Python-UnitTest' : 'Python';
 };
 
 /**
@@ -172,7 +231,15 @@ var buildFileRecords = function(rootDir) {
       currentUId++;
       var entryUId = currentUId;
       var isFolder = stat.isDirectory();
-      var isHidden = (entryName === 'codeboard.json' || entryName.charAt(0) === '.');
+      var isTestSubmission = (
+        entryName === 'testSubmission' ||
+        entryName === 'test_submission' ||
+        relPath === 'Root/testSubmission' ||
+        relPath.indexOf('Root/testSubmission/') === 0 ||
+        relPath === 'Root/test_submission' ||
+        relPath.indexOf('Root/test_submission/') === 0
+      );
+      var isHidden = (entryName === 'codeboard.json' || entryName.charAt(0) === '.' || isTestSubmission);
 
       if (isFolder) {
         fileRecords.push({
@@ -292,6 +359,7 @@ var importSingleProject = function(projectInfo, userInstance, options) {
         return {
           id: existingProject.id,
           name: existingProject.projectname,
+          language: existingProject.language,
           fileCount: files.length,
           status: 'skipped (already exists)'
         };
@@ -318,6 +386,7 @@ var importSingleProject = function(projectInfo, userInstance, options) {
         return {
           id: existingProject.id,
           name: projectName,
+          language: language,
           fileCount: files.length,
           status: 'overwritten'
         };
@@ -351,6 +420,7 @@ var importSingleProject = function(projectInfo, userInstance, options) {
           return {
             id: newPrj.id,
             name: projectName,
+            language: language,
             fileCount: files.length,
             status: 'created'
           };
@@ -386,7 +456,7 @@ var importZip = function(zipFilePath, user, options) {
 
           return Promise.map(projectDirs, function(projectInfo) {
             return importSingleProject(projectInfo, realUser, options);
-          }, {concurrency: 1});
+          }, {concurrency: 5});
         });
     })
     .then(function(results) {

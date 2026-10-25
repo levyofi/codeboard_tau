@@ -120,9 +120,14 @@ angular.module('codeboardApp')
         $scope.clearSelectedFile();
         // Refresh project list to immediately show the imported projects
         $scope.init();
-      }).error(function(err) {
+      }).error(function(err, status) {
         $scope.importState.uploading = false;
-        $scope.importState.errorMessage = (err && err.message) ? err.message : 'Error uploading or importing zip file.';
+        if (status === 0 || status === 504) {
+          $scope.importState.errorMessage = 'The import took longer than expected and may be finishing in the background. Please refresh the page in a moment to see your imported projects.';
+          $scope.init();
+        } else {
+          $scope.importState.errorMessage = (err && err.message) ? err.message : 'Error uploading or importing zip file.';
+        }
       });
     };
 
