@@ -36,14 +36,17 @@
                       <li class="divider"></li>
                       <li><a ng-click="navBarClick('remove_node')">Delete file/folder</a></li>
 
-                      <li ng-show="currentRoleIsOwner()" class="divider"></li>
-                      <li><a ng-show="currentRoleIsOwner()" ng-click="navBarClick('hide_file')">Hide/Unhide file</a></li>
+                      <li ng-show="currentRoleIsStaff()" class="divider"></li>
+                      <li><a ng-show="currentRoleIsStaff()" ng-click="navBarClick('hide_file')">Hide/Unhide file</a></li>
 
-                      <li ng-show="currentRoleIsOwner() || currentRoleIsUser()"class="divider"></li>
-                      <li><a ng-show="currentRoleIsOwner() || currentRoleIsUser()" ng-click="navBarClick('save_project')">Save changes</a></li>
+                      <li ng-show="currentRoleIsStaff() || currentRoleIsUser() || currentRoleIsUserProject()" class="divider"></li>
+                      <li><a ng-show="currentRoleIsStaff() || currentRoleIsUser() || currentRoleIsUserProject()" ng-click="navBarClick('save_project')">Save changes</a></li>
 
-                      <li ng-show="currentRoleIsOwner()" class="divider"></li>
-                      <li><a ng-show="currentRoleIsOwner()" ng-click="navBarClick('show_share_project')">Share project</a></li>
+                      <li ng-show="currentRoleIsStaff()" class="divider"></li>
+                      <li><a ng-show="currentRoleIsStaff()" ng-click="navBarClick('show_share_project')">Share project</a></li>
+
+                      <li ng-show="currentRoleIsStaff()" class="divider"></li>
+                      <li ng-show="currentRoleIsStaff()"><a ng-href="/projects/{{projectId}}/stats" target="_blank" title="View student compilation logs, common errors, and AI analysis for TAs"><span class="glyphicon glyphicon-stats"></span> Project statistics &amp; AI analysis</a></li>
 
                       <li class="divider"></li>
                       <li><a href="/">Exit project</a></li>
@@ -61,7 +64,7 @@
                     <ul class="dropdown-menu">
                       <li><a ng-click="navBarClick('show_editor_settings')">Change editor settings</a></li>
 
-                      <li ng-show="currentRoleIsOwner()" >
+                      <li ng-show="currentRoleIsStaff()" >
                         <a ng-click="navBarClick('show_output_as_text')">
                           <span ng-show="uiSettings.showOutputAsText" class="glyphicon glyphicon-ok"></span> Show output as text
                         </a>
@@ -108,6 +111,12 @@
                           <span class="glyphicon glyphicon-lock"></span> Lock Code (Read-Only)
                         </a>
                       </li>
+                      <li class="divider"></li>
+                      <li>
+                        <a ng-href="/projects/{{projectId}}/stats" target="_blank" title="View student compilation logs, common errors, and AI Tutor analytics">
+                          <span class="glyphicon glyphicon-stats"></span> Project Statistics &amp; AI Analysis
+                        </a>
+                      </li>
                     </ul>
                   </li>
                 </ul>
@@ -151,12 +160,12 @@
                   <button id="ideToolButton" class="btn btn-default btn-sm" ng-disabled="disabledActions.tool" ng-click="navBarClick('tool')" ng-show="isToolSupported()" title="Analyze this project">
                     <span class="glyphicon glyphicon-check"></span> Analyze
                   </button>
-                  <button ng-show="uiSettings.showSubmissionBtn" class="btn btn-success btn-sm" ng-disabled="disabledActions.submit" ng-click="navBarClick('submit')" style="margin-left: 20px;" title="Submit this project">
+                  <button ng-show="uiSettings.showSubmissionBtn" class="btn btn-success btn-sm" ng-disabled="disabledActions.submit" ng-click="navBarClick('submit')" style="margin-left: 8px;" title="Submit this project">
                     <span class="glyphicon glyphicon-send"></span> Submit
                   </button>
                 </form>
 
-                <div class="nav navbar-nav navbar-right" style="margin-right: 15px; margin-top: 10px; display: flex; align-items: center; gap: 8px;">
+                <div class="nav navbar-nav navbar-right" style="margin-right: 0px; margin-top: 10px; display: flex; align-items: center; gap: 8px;">
                   <div ng-show="teachingMode.isStudentPreview" style="display: inline-flex; align-items: center;">
                     <span class="label label-info" style="font-size: 12px; padding: 5px 8px;">
                       <span class="glyphicon glyphicon-eye-open"></span> Student View Active (Hidden files concealed)
@@ -168,7 +177,8 @@
 
                   <button type="button" 
                           id="watchAiAssistBtn"
-                          class="btn btn-sm btn-default" 
+                          class="btn btn-sm"
+                          ng-class="isWatchPanelOpen ? 'btn-info active' : 'btn-default'" 
                           ng-click="navBarClick('toggleWatchPanel')" 
                           title="Toggle Watch / AI Assist panel">
                     <span class="glyphicon glyphicon-th-list"></span> Watch / AI Assist
@@ -189,7 +199,7 @@
 
       <div id="ideMainWorkspacePartId" class="ideSplitterOverflowVisible ideSplitterFullHeight">
         <!-- Horizontal splitter: Left is (Tree+Editor / Terminal), Right is Watch/AI panel (full height) -->
-        <div kendo-splitter k-orientation="'horizontal'" k-on-resize="splitterResizeEvent()" k-panes='[{collapsible: false}, { collapsible: true, size: "380px" }]' id="ideMiddleHorizontalSplitter" class="ideSplitterOverflowVisible ideSplitterFullHeight">
+        <div kendo-splitter k-orientation="'horizontal'" k-on-resize="splitterResizeEvent()" k-on-expand="onSplitterExpand($event)" k-on-collapse="onSplitterCollapse($event)" k-panes='[{collapsible: false}, { collapsible: true, collapsed: true, size: "380px" }]' id="ideMiddleHorizontalSplitter" class="ideSplitterOverflowVisible ideSplitterFullHeight">
 
           <!-- Left workspace: Vertical splitter with Tree+Editor on top and Terminal on bottom -->
           <div id="ideLeftWorkspacePartId" class="ideSplitterOverflowVisible ideSplitterFullHeight">
@@ -352,9 +362,9 @@
             <!-- Right-side Variables Watch Panel -->
             <div id="ideWatchPartOfMiddlePart" 
                  class="ideSplitterOverflowVisible ideSplitterFullHeight" 
-                 ng-class="{'cobo-presentation-watch': teachingMode.isPresentation}"
+                 ng-class="{'cobo-presentation-watch': teachingMode.isPresentation, 'k-state-collapsed': !isWatchPanelOpen}"
                  ng-style="getWatchPresentationStyle()" 
-                 style="background-color: #ffffff; position: relative; border-left: 1px solid #d5d5d5;">
+                 style="background-color: #ffffff; position: relative;">
               <!-- Right Drawer Tabbed Header -->
               <div class="ideWatchHeader" style="display: flex; justify-content: space-between; align-items: center; padding: 4px 6px; background: #f8f9fa; border-bottom: 1px solid #d5d5d5;">
                 <div class="btn-group btn-group-xs" role="group">
@@ -623,7 +633,7 @@
                         Run to check the code for warnings and errors.
                       </p>
                       <button class="btn btn-sm btn-primary" ng-click="requestHintLadder(3)" ng-disabled="aiState.loading">
-                        <span class="glyphicon glyphicon-play"></span> Run to Check Code for Warnings and Errors
+                        <span class="glyphicon" ng-class="aiState.loading ? 'glyphicon-refresh glyphicon-spin' : 'glyphicon-play'"></span> {{aiState.loading ? 'Checking Code...' : 'Run to Check Code for Warnings and Errors'}}
                       </button>
                     </div>
 
@@ -642,7 +652,7 @@ To understand how your code executes, switch to <strong>⚡ Explain</strong>.
 To test your understanding, switch to <strong>🧪 Test me</strong>.</div>
                       </div>
                       <button class="btn btn-xs btn-default btn-block" ng-click="requestHintLadder(3)" ng-disabled="aiState.loading">
-                        <span class="glyphicon glyphicon-refresh"></span> Re-check Code for Errors/Warnings
+                        <span class="glyphicon" ng-class="aiState.loading ? 'glyphicon-refresh glyphicon-spin' : 'glyphicon-refresh'"></span> {{aiState.loading ? 'Re-checking Code...' : 'Re-check Code for Errors/Warnings'}}
                       </button>
                     </div>
 
@@ -671,7 +681,7 @@ To test your understanding, switch to <strong>🧪 Test me</strong>.</div>
                       <!-- Single Clean Action: Re-analyze & Hint -->
                       <div>
                         <button class="btn btn-xs btn-primary btn-block" ng-click="requestHintLadder(3)" ng-disabled="aiState.loading">
-                          <span class="glyphicon glyphicon-refresh"></span> Re-check Code &amp; Get Help
+                          <span class="glyphicon" ng-class="aiState.loading ? 'glyphicon-refresh glyphicon-spin' : 'glyphicon-refresh'"></span> {{aiState.loading ? 'Re-checking Code...' : 'Re-check Code & Get Help'}}
                         </button>
                       </div>
                     </div>
@@ -765,7 +775,7 @@ To test your understanding, switch to <strong>🧪 Test me</strong>.</div>
                         <span class="glyphicon glyphicon-question-sign"></span> Ask me questions
                       </button>
                       <div style="font-size: 11px; color: #7f8c8d; margin-top: 8px; line-height: 1.4;">
-                        Pre-generates a batch of interactive questions on code, filtering, and tables with instant zero-latency navigation.
+                        Pre-generates a batch of interactive questions based on your code and logic with instant zero-latency navigation.
                       </div>
                     </div>
 

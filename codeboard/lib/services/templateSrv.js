@@ -24,6 +24,13 @@ var createFilesFromTemplateFiles = function(templateFiles, language, projectname
   var fileArray = templateFiles.dataValues.fileSet;
 
   for(var i in fileArray) {
+    var isTestSubmission = (
+      fileArray[i].filename === 'testSubmission' ||
+      fileArray[i].filename === 'test_submission' ||
+      (fileArray[i].path && (fileArray[i].path.indexOf('testSubmission') !== -1 || fileArray[i].path.indexOf('test_submission') !== -1))
+    );
+    var isHidden = Boolean(fileArray[i].isHidden || isTestSubmission);
+
     var promise = db.File.create({
       filename: fileArray[i].filename,
       path: fileArray[i].path,
@@ -31,7 +38,7 @@ var createFilesFromTemplateFiles = function(templateFiles, language, projectname
       parentUId: fileArray[i].parentUId,
       isFolder: fileArray[i].isFolder,
       content: fileArray[i].content,
-      isHidden: fileArray[i].isHidden
+      isHidden: isHidden
     });
 
     result.push(promise);

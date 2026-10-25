@@ -163,6 +163,129 @@
   border-radius: 0;
   margin-bottom: 0;
   background-color: #f5f5f5;
+  min-height: 50px;
+}
+
+#ideNavBar .container-fluid {
+  display: flex !important;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: nowrap;
+  padding-left: 10px;
+  padding-right: 8px;
+  height: 50px;
+}
+
+#ideNavBar .navbar-header {
+  float: none;
+  flex-shrink: 0;
+  margin: 0;
+}
+
+/* Ensure the IDE navbar stays on a single row and never collapses to hamburger in LTI/narrow mode */
+#ideNavBar .navbar-toggle {
+  display: none !important;
+}
+
+#ideNavBar .navbar-collapse.collapse {
+  display: flex !important;
+  align-items: center;
+  justify-content: space-between;
+  flex: 1 1 auto;
+  flex-wrap: nowrap;
+  height: auto !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  overflow: visible !important;
+  border: none;
+  box-shadow: none;
+}
+
+#ideNavBar .navbar-nav {
+  float: none;
+  margin: 0;
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+#ideNavBar .navbar-nav > li {
+  float: none;
+}
+
+#ideNavBar .navbar-nav > li > a {
+  padding-top: 15px;
+  padding-bottom: 15px;
+  padding-left: 10px;
+  padding-right: 10px;
+}
+
+#ideNavBar .navbar-form {
+  float: none;
+  margin: 0 0 0 8px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  border: none;
+  box-shadow: none;
+}
+
+#ideNavBar .navbar-right {
+  float: none !important;
+  margin-left: auto !important;
+  margin-right: 0 !important;
+  margin-top: 0 !important;
+  display: flex !important;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+#watchAiAssistBtn {
+  white-space: nowrap;
+}
+
+/* Compact spacing for narrow viewports (e.g. LTI mode / embedded iframe) */
+@media (max-width: 900px) {
+  #ideNavBar .container-fluid {
+    padding-left: 6px;
+    padding-right: 6px;
+  }
+  #ideNavBar .navbar-nav > li > a {
+    padding-left: 7px;
+    padding-right: 7px;
+    font-size: 13px;
+  }
+  #ideNavBar .navbar-form {
+    margin-left: 6px;
+  }
+  #ideNavBar .navbar-form .btn-sm {
+    padding: 4px 8px;
+    font-size: 11px;
+  }
+  #watchAiAssistBtn {
+    padding: 4px 8px;
+    font-size: 11px;
+  }
+}
+
+@media (max-width: 768px) {
+  #ideNavBar .navbar-nav > li > a {
+    padding-left: 5px;
+    padding-right: 5px;
+    font-size: 12px;
+  }
+  #ideNavBar .navbar-form {
+    margin-left: 4px;
+  }
+  #ideNavBar .navbar-form .btn-sm {
+    padding: 3px 6px;
+    font-size: 11px;
+  }
+  #watchAiAssistBtn {
+    padding: 3px 6px;
+    font-size: 11px;
+  }
 }
 
 .navbar-brand {
@@ -224,10 +347,21 @@
 /* Right-side Variables Watch Panel */
 #ideWatchPartOfMiddlePart {
   background-color: #ffffff;
+  border-left: 1px solid #d5d5d5;
   overflow: hidden !important;
   display: flex !important;
   flex-direction: column !important;
   height: 100% !important;
+}
+
+#ideWatchPartOfMiddlePart.k-state-collapsed {
+  border-left: none !important;
+  border-right: none !important;
+  width: 0 !important;
+  min-width: 0 !important;
+  max-width: 0 !important;
+  overflow: hidden !important;
+  visibility: hidden !important;
 }
 
 .ideWatchHeader {

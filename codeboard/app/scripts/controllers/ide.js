@@ -11,6 +11,7 @@ app.controller('IdeCtrl',
       // First we handle all data that was injected as part of the app.js resolve.
       // set the ProjectFactory to contain the project loaded from the server
       ProjectFactory.setProjectFromJSONdata(projectData, ltiData);
+      $scope.projectId = $routeParams.projectId;
 
       /**
        * Function to load the saved version of a project for a user.
@@ -247,7 +248,7 @@ app.controller('IdeCtrl',
        * @param {string} aStartUrl - the Url to start the Mantra container
        * @param {boolean} [aRenderAsHtmlOutput=false] - should the output be rendered as HTML
        */
-      var displayWSOutputStream = function(aStreamUrl, aStartUrl, aRenderAsHtmlOutput, aIsDebugWatch, aIsDebugInteractive) {
+      var displayWSOutputStream = function(aStreamUrl, aStartUrl, aRenderAsHtmlOutput, aHasWatchData, aIsDebugInteractive, aIsDebug) {
 
         // counter for the number of messages added to the output (1 on every WS send event)
         var numOfMessages = 0;
@@ -257,6 +258,8 @@ app.controller('IdeCtrl',
         // if aRenderAsHtmlOutput is undefined, default to false
         // if the language doesn't require compilation, e.g. Python, enable the html rendering of the output
         var lRenderOutputAsHTML = aRenderAsHtmlOutput || !($scope.isCompilationNeeded());
+        var hasWatchData = !!aHasWatchData;
+        var isDebug = (typeof aIsDebug !== 'undefined') ? !!aIsDebug : !!aIsDebugInteractive;
 
         // buffer for accumulating raw stream when debugging to extract watch/debug payload
         var rawStreamBuffer = '';
@@ -305,7 +308,7 @@ app.controller('IdeCtrl',
               } else {
                 $scope.watchExecutionError = null;
               }
-              if (aIsDebugWatch) {
+              if (isDebug) {
                 $scope.expandWatchPanel();
               }
               $scope.$applyAsync();
@@ -430,7 +433,9 @@ app.controller('IdeCtrl',
                     $scope.debugInteractiveState.paused = false;
                     $scope.watchStatus = 'done';
                     $scope.clearActiveExecutionLine();
-                    $scope.expandWatchPanel();
+                    if (isDebug) {
+                      $scope.expandWatchPanel();
+                    }
                     $scope.$applyAsync();
                   } else if (fullTag.indexOf('<<<COBO_DEBUG_FINISHED:') === 0) {
                     var finishStr = fullTag.substring('<<<COBO_DEBUG_FINISHED:'.length, fullTag.length - TAG_CLOSE.length);
@@ -449,7 +454,9 @@ app.controller('IdeCtrl',
                     $scope.debugInteractiveState.paused = false;
                     $scope.watchStatus = 'done';
                     $scope.clearActiveExecutionLine();
-                    $scope.expandWatchPanel();
+                    if (isDebug) {
+                      $scope.expandWatchPanel();
+                    }
                     $scope.$applyAsync();
                   } else if (fullTag.indexOf('<<<COBO_DEBUG_INFO:') === 0) {
                     // Internal debug info (e.g. breakpoint acknowledged)
@@ -494,7 +501,7 @@ app.controller('IdeCtrl',
             return;
           }
 
-          if (aIsDebugWatch || !aIsDebugInteractive) {
+          if (hasWatchData || !aIsDebugInteractive) {
             rawStreamBuffer += aNewlyReceivedData;
 
             var WATCH_B64_PREFIX = '<<<COBO_WATCH_DATA_B64:';
@@ -528,7 +535,7 @@ app.controller('IdeCtrl',
                     } else {
                       $scope.watchExecutionError = null;
                     }
-                    if (aIsDebugWatch) {
+                    if (isDebug) {
                       $scope.expandWatchPanel();
                     }
                     $scope.$applyAsync();
@@ -567,7 +574,7 @@ app.controller('IdeCtrl',
                       } else {
                         $scope.watchExecutionError = null;
                       }
-                      if (aIsDebugWatch) {
+                      if (isDebug) {
                         $scope.expandWatchPanel();
                       }
                       $scope.$applyAsync();
@@ -641,7 +648,7 @@ app.controller('IdeCtrl',
             $scope.$applyAsync();
           }
 
-          if (aIsDebugWatch || !aIsDebugInteractive) {
+          if (hasWatchData || !aIsDebugInteractive) {
             if (rawStreamBuffer.length > 0 && rawStreamBuffer.indexOf('<<<COBO_WATCH_') === -1) {
               addToOutput(rawStreamBuffer, lRenderOutputAsHTML);
               numOfMessages += 1;
@@ -663,13 +670,13 @@ app.controller('IdeCtrl',
           $scope.$applyAsync();
 
           // if no message was added via WS, we set a message that the action completed
-          if(numOfMessages === 0 && !aIsDebugWatch && !aIsDebugInteractive) {
+          if(numOfMessages === 0 && !hasWatchData && !aIsDebugInteractive) {
             if (aHadError) {
               addToOutput('--Session ended: Connection to execution server failed or was lost.--', false);
             } else {
               addToOutput('--Session ended without output.--', false);
             }
-          } else if (aIsDebugWatch) {
+          } else if (isDebug) {
             var vCount = ($scope.watchVariables && $scope.watchVariables.length) || 0;
             if (numOfMessages === 0 && !aHadError) {
               addToOutput('-- Program executed in Debug / Watch Mode. (' + vCount + ' variable' + (vCount === 1 ? '' : 's') + ' captured - see Variables Watch tab) --\n', false);
@@ -822,8 +829,9 @@ app.controller('IdeCtrl',
             ideState.stopUrl = data.stopUrl;
 
             // the success case gives us a url to the Mantra WebSocket and a url how to start the container
-            var isWatchMode = isDebugWatch || !($scope.isCompilationNeeded());
-            displayWSOutputStream(data.streamUrl, data.startUrl, !($scope.isCompilationNeeded()), isWatchMode, isDebugInteractive);
+            var isDebug = !!(isDebugWatch || isDebugInteractive);
+            var hasWatchData = isDebug || !($scope.isCompilationNeeded());
+            displayWSOutputStream(data.streamUrl, data.startUrl, !($scope.isCompilationNeeded()), hasWatchData, isDebugInteractive, isDebug);
           },
           function (reason) {
             // the error callback
@@ -871,7 +879,7 @@ app.controller('IdeCtrl',
             ideState.stopUrl = data.stopUrl;
 
             // the success case gives us a url to the Mantra WebSocket and a url how to start the container
-            displayWSOutputStream(data.streamUrl, data.startUrl, true, !($scope.isCompilationNeeded()), false);
+            displayWSOutputStream(data.streamUrl, data.startUrl, true, !($scope.isCompilationNeeded()), false, false);
           },
           function (reason) {
             // the error callback
@@ -1347,13 +1355,25 @@ app.controller('IdeCtrl',
       $scope.watchTypeFilter = 'all'; // 'all', 'dataframe', 'dict', 'list'
       $scope.selectedDataFrame = null;
 
+      $scope.isWatchPanelOpen = false;
+
       $scope.expandWatchPanel = function() {
         try {
+          $scope.isWatchPanelOpen = true;
           var splitterElem = document.getElementById('ideMiddleHorizontalSplitter');
           if (splitterElem && window.jQuery) {
             var kSplitter = window.jQuery(splitterElem).data('kendoSplitter');
             if (kSplitter) {
+              var pane = window.jQuery('#ideWatchPartOfMiddlePart');
+              if (pane.length) {
+                var paneData = pane.data('pane') || {};
+                paneData.collapsible = true;
+                pane.data('pane', paneData);
+              }
               kSplitter.expand('#ideWatchPartOfMiddlePart');
+              $timeout(function() {
+                $scope.splitterResizeEvent();
+              }, 50);
             }
           }
         } catch (e) {
@@ -1363,11 +1383,21 @@ app.controller('IdeCtrl',
 
       $scope.collapseWatchPanel = function() {
         try {
+          $scope.isWatchPanelOpen = false;
           var splitterElem = document.getElementById('ideMiddleHorizontalSplitter');
           if (splitterElem && window.jQuery) {
             var kSplitter = window.jQuery(splitterElem).data('kendoSplitter');
             if (kSplitter) {
+              var pane = window.jQuery('#ideWatchPartOfMiddlePart');
+              if (pane.length) {
+                var paneData = pane.data('pane') || {};
+                paneData.collapsible = true;
+                pane.data('pane', paneData);
+              }
               kSplitter.collapse('#ideWatchPartOfMiddlePart');
+              $timeout(function() {
+                $scope.splitterResizeEvent();
+              }, 50);
             }
           }
         } catch (e) {
@@ -1382,16 +1412,20 @@ app.controller('IdeCtrl',
             var kSplitter = window.jQuery(splitterElem).data('kendoSplitter');
             if (kSplitter) {
               var pane = window.jQuery('#ideWatchPartOfMiddlePart');
+              var paneData = pane.data('pane') || {};
+              paneData.collapsible = true;
+              pane.data('pane', paneData);
+
               var isCollapsed = false;
-              if (pane.data('pane') && pane.data('pane').collapsed) {
+              if (paneData.collapsed) {
                 isCollapsed = true;
-              } else if (pane.width() === 0 || pane.is(':hidden') || pane.css('display') === 'none') {
+              } else if (pane.width() === 0 || pane.is(':hidden') || pane.css('display') === 'none' || pane.hasClass('k-state-collapsed')) {
                 isCollapsed = true;
               }
               if (isCollapsed) {
-                kSplitter.expand('#ideWatchPartOfMiddlePart');
+                $scope.expandWatchPanel();
               } else {
-                kSplitter.collapse('#ideWatchPartOfMiddlePart');
+                $scope.collapseWatchPanel();
               }
             }
           }
@@ -1399,6 +1433,31 @@ app.controller('IdeCtrl',
           $log.warn('Could not toggle watch panel:', e);
         }
       };
+
+      $scope.onSplitterExpand = function(e) {
+        if (e && e.pane && (e.pane.id === 'ideWatchPartOfMiddlePart' || window.jQuery(e.pane).is('#ideWatchPartOfMiddlePart'))) {
+          $scope.isWatchPanelOpen = true;
+          $scope.$applyAsync();
+        }
+      };
+
+      $scope.onSplitterCollapse = function(e) {
+        if (e && e.pane && (e.pane.id === 'ideWatchPartOfMiddlePart' || window.jQuery(e.pane).is('#ideWatchPartOfMiddlePart'))) {
+          $scope.isWatchPanelOpen = false;
+          $scope.$applyAsync();
+        }
+      };
+
+      var initWatchPanelClosed = function() {
+        [60, 200, 500, 1000].forEach(function(t) {
+          $timeout(function() {
+            if (!$scope.isWatchPanelOpen) {
+              $scope.collapseWatchPanel();
+            }
+          }, t);
+        });
+      };
+      initWatchPanelClosed();
 
       // -------------------------------------------------------------
       // AI Pedagogical Tutor Controller Logic
@@ -1454,17 +1513,7 @@ app.controller('IdeCtrl',
       };
 
       $scope.openAiTutor = function(mode) {
-        try {
-          var splitterElem = document.getElementById('ideMiddleHorizontalSplitter');
-          if (splitterElem && window.jQuery) {
-            var kSplitter = window.jQuery(splitterElem).data('kendoSplitter');
-            if (kSplitter) {
-              kSplitter.expand('#ideWatchPartOfMiddlePart');
-            }
-          }
-        } catch (e) {
-          $log.warn('Could not expand right panel:', e);
-        }
+        $scope.expandWatchPanel();
         $scope.activeRightDrawerTab = 'ai';
         if (mode) {
           $scope.setAiMode(mode);
@@ -1476,7 +1525,7 @@ app.controller('IdeCtrl',
       $scope.openAiTutorWithCurrentError = function() {
         $scope.aiSessionUsage.hintsUsed = true;
         $scope.openAiTutor('hints');
-        $scope.requestHintLadder(3);
+        $scope.requestHintLadder(3, true);
       };
 
       $scope.hasTerminalError = function() {
@@ -1535,10 +1584,45 @@ app.controller('IdeCtrl',
         return '';
       }
 
-      function getMainProgramCode() {
-        // 1. If currently active editor file IS main.py, return real-time Ace content
+      function getAllProjectFiles() {
+        saveCurrentlyDisplayedContent();
+        var files = [];
         try {
-          if (getCurrentFilename() === 'main.py' && $scope.ace && $scope.ace.editor && $scope.ace.editor.getSession()) {
+          var prj = ProjectFactory.getProject();
+          if (prj && prj.files) {
+            var allNodes = ProjectFactory.getNodeArray ? ProjectFactory.getNodeArray(prj.files) : prj.files;
+            for (var i = 0; i < allNodes.length; i++) {
+              var node = allNodes[i];
+              if (node && !node.isFolder && node.filename) {
+                var content = node.content || '';
+                if ($scope.ace && $scope.ace.currentNodeId === node.id && $scope.ace.editor && $scope.ace.editor.getSession()) {
+                  try {
+                    content = $scope.ace.editor.getSession().getValue();
+                  } catch (e) {}
+                } else if (node.session && typeof node.session.getValue === 'function') {
+                  try {
+                    content = node.session.getValue();
+                  } catch (e2) {}
+                }
+                var p = (node.path ? node.path + '/' : '') + node.filename;
+                p = p.replace(/^\/+/, '');
+                files.push({
+                  filename: p,
+                  content: content
+                });
+              }
+            }
+          }
+        } catch (e3) {}
+        return files;
+      }
+
+      function getMainProgramCode() {
+        var targetFile = getMainFilename();
+        // 1. If currently active editor file IS target file (or main.py), return real-time Ace content
+        try {
+          var curFn = getCurrentFilename();
+          if ((curFn === targetFile || curFn === 'main.py') && $scope.ace && $scope.ace.editor && $scope.ace.editor.getSession()) {
             var val = $scope.ace.editor.getSession().getValue();
             if (val && typeof val === 'string' && val.trim().length > 0) {
               return val;
@@ -1546,14 +1630,14 @@ app.controller('IdeCtrl',
           }
         } catch (e) {}
 
-        // 2. Search ProjectFactory nodes for main.py (session or content)
+        // 2. Search ProjectFactory nodes for target file (session or content)
         try {
           var prj = ProjectFactory.getProject();
           if (prj && prj.files) {
             var allNodes = ProjectFactory.getNodeArray ? ProjectFactory.getNodeArray(prj.files) : prj.files;
             for (var i = 0; i < allNodes.length; i++) {
               var node = allNodes[i];
-              if (node && node.filename === 'main.py') {
+              if (node && (node.filename === targetFile || node.filename === 'main.py')) {
                 if (node.session && typeof node.session.getValue === 'function') {
                   var sessionVal = node.session.getValue();
                   if (sessionVal && sessionVal.trim().length > 0) return sessionVal;
@@ -1563,7 +1647,7 @@ app.controller('IdeCtrl',
                 }
               }
             }
-            // If main.py not found, search for any .py file
+            // If target file not found, search for any .py file
             for (var j = 0; j < allNodes.length; j++) {
               var pyNode = allNodes[j];
               if (pyNode && pyNode.filename && pyNode.filename.slice(-3) === '.py') {
@@ -1637,21 +1721,30 @@ app.controller('IdeCtrl',
       }
 
       // Feature 1: Hints (Tier 3 by default, runs code to check for warnings and errors)
-      $scope.requestHintLadder = function(level) {
+      $scope.requestHintLadder = function(level, useExistingOutput) {
         $scope.aiSessionUsage.hintsUsed = true;
         level = 3; // Tier 3 by default
         $scope.aiState.hintLevel = 3;
         $scope.aiState.error = null;
         $scope.aiState.loading = true;
 
+        saveCurrentlyDisplayedContent();
+
+        var isRecheck = !useExistingOutput;
         var existingOutput = $scope.output || '';
-        var errOutput = $scope.hasTerminalError() ? existingOutput : '';
+        var errOutput = (!isRecheck && $scope.hasTerminalError()) ? existingOutput : '';
+
+        var targetFile = getMainFilename();
+        var mainCode = getMainProgramCode();
 
         var payload = {
-          code: getMainProgramCode(),
+          code: mainCode,
           errorOutput: errOutput,
-          variables: $scope.watchVariables || [],
-          targetFilename: getMainFilename(),
+          forceRecheck: isRecheck,
+          useExistingOutput: !isRecheck,
+          variables: isRecheck ? [] : ($scope.watchVariables || []),
+          targetFilename: targetFile,
+          files: getAllProjectFiles(),
           level: 3
         };
 
@@ -1659,9 +1752,19 @@ app.controller('IdeCtrl',
           .then(function(res) {
             $scope.aiState.loading = false;
             $scope.aiState.hintData = res.data;
-            if (res.data && res.data.runtimeOutput) {
-              $scope.output = res.data.runtimeOutput;
+            if (res.data && typeof res.data.runtimeOutput === 'string' && isRecheck) {
+              setOutput(res.data.runtimeOutput, false);
             }
+            if (res.data && res.data.hasError === false) {
+              $scope.watchExecutionError = null;
+              $scope.watchStatus = 'done';
+            } else if (res.data && res.data.hasError === true) {
+              $scope.watchExecutionError = {
+                type: res.data.errorType || 'Error',
+                message: (res.data.errorType || 'Error') + ' encountered'
+              };
+            }
+            $scope.$applyAsync();
           })
           .catch(function(err) {
             $scope.aiState.loading = false;
@@ -1684,7 +1787,7 @@ app.controller('IdeCtrl',
         $scope.aiState.isThinkingQuestions = true;
         $scope.aiState.predictProgress = {
           percent: 8,
-          stageText: 'Inspecting code and DataFrame tables...',
+          stageText: 'Inspecting code logic and structure...',
           step: 1
         };
 
@@ -1694,16 +1797,16 @@ app.controller('IdeCtrl',
 
           var elapsed = (Date.now() - startTime) / 1000;
           var pct = 8;
-          var stage = 'Inspecting code and DataFrame tables...';
+          var stage = 'Inspecting code logic and structure...';
           var step = 1;
 
           if (elapsed < 3) {
             pct = Math.round(8 + (elapsed / 3) * 17);
-            stage = 'Inspecting code and DataFrame tables...';
+            stage = 'Inspecting code logic and structure...';
             step = 1;
           } else if (elapsed < 7) {
             pct = Math.round(25 + ((elapsed - 3) / 4) * 30);
-            stage = 'Formulating practical questions (filtering, columns & sorting)...';
+            stage = 'Formulating practical comprehension questions...';
             step = 2;
           } else if (elapsed < 12) {
             pct = Math.round(55 + ((elapsed - 7) / 5) * 23);
@@ -1741,20 +1844,20 @@ app.controller('IdeCtrl',
         var selectedText = '';
         var lineNumber = null;
 
-        // Only read selection/cursor from Ace if the active tab is main.py
-        if (activeFilename === 'main.py') {
-          selectedText = getSelectedEditorCode();
-          try {
-            if ($scope.ace && $scope.ace.editor) {
-              var cursor = $scope.ace.editor.getCursorPosition();
-              if (cursor && $scope.ace.editor.session) {
-                lineNumber = cursor.row + 1;
-                if (!selectedText || !selectedText.trim()) {
-                  selectedText = $scope.ace.editor.session.getLine(cursor.row);
+        // If user actively selected/highlighted text in the editor, pass that specific selection
+        if (activeFilename && activeFilename.slice(-3) === '.py') {
+          var rawSel = getSelectedEditorCode();
+          if (rawSel && rawSel.trim().length > 0) {
+            selectedText = rawSel.trim();
+            try {
+              if ($scope.ace && $scope.ace.editor) {
+                var cursor = $scope.ace.editor.getCursorPosition();
+                if (cursor) {
+                  lineNumber = cursor.row + 1;
                 }
               }
-            }
-          } catch (e) {}
+            } catch (e) {}
+          }
         }
 
         var payload = {
@@ -1781,6 +1884,13 @@ app.controller('IdeCtrl',
                 ? res.data.questions
                 : (res.data ? [res.data] : []);
 
+              // Ensure every question has uppercase correctOption
+              batch.forEach(function(q) {
+                if (q && q.correctOption) {
+                  q.correctOption = q.correctOption.toString().trim().toUpperCase();
+                }
+              });
+
               $scope.aiState.predictQuestions = batch;
               $scope.aiState.predictQuestionIndex = 0;
               $scope.aiState.predictData = batch[0] || res.data;
@@ -1790,7 +1900,7 @@ app.controller('IdeCtrl',
 
               if (!$scope.aiState.askedQuestions) $scope.aiState.askedQuestions = [];
               batch.forEach(function(q) {
-                if (q && q.question) {
+                if (q && q.question && $scope.aiState.askedQuestions.indexOf(q.question) === -1) {
                   $scope.aiState.askedQuestions.push(q.question);
                 }
               });
@@ -1805,12 +1915,13 @@ app.controller('IdeCtrl',
       };
 
       $scope.selectPredictOption = function(optId) {
-        $scope.aiState.predictSelectedOption = optId;
+        var cleanOptId = (optId || '').toString().trim().toUpperCase();
+        $scope.aiState.predictSelectedOption = cleanOptId;
         $scope.aiState.predictResultChecked = true;
         if (!$scope.aiState.predictUserAnswers) $scope.aiState.predictUserAnswers = {};
         var idx = $scope.aiState.predictQuestionIndex || 0;
         $scope.aiState.predictUserAnswers[idx] = {
-          selectedOption: optId,
+          selectedOption: cleanOptId,
           checked: true
         };
       };
@@ -1857,12 +1968,15 @@ app.controller('IdeCtrl',
         $scope.aiState.loading = true;
         $scope.aiState.error = null;
 
+        saveCurrentlyDisplayedContent();
+
         var payload = {
           code: getMainProgramCode(),
-          output: $scope.output || '',
-          variables: $scope.watchVariables || [],
+          output: '',
+          variables: [],
           isSelection: false,
-          targetFilename: getMainFilename()
+          targetFilename: getMainFilename(),
+          files: getAllProjectFiles()
         };
 
         $http.post('/api/projects/' + $routeParams.projectId + '/ai/run-and-explain', payload)
@@ -1872,7 +1986,7 @@ app.controller('IdeCtrl',
             $scope.aiState.explainMode = 'all';
             $scope.aiState.explainedLineNumber = null;
             if (res.data && res.data.stdout) {
-              $scope.output = res.data.stdout;
+              setOutput(res.data.stdout, false);
             }
           })
           .catch(function(err) {
@@ -1921,6 +2035,8 @@ app.controller('IdeCtrl',
         $scope.aiSessionUsage.lastExplainMode = 'line';
         $scope.aiSessionUsage.lastExplainLine = lineNumber;
 
+        saveCurrentlyDisplayedContent();
+
         var payload = {
           code: getMainProgramCode(),
           output: $scope.output || '',
@@ -1928,7 +2044,8 @@ app.controller('IdeCtrl',
           selection: selectedText.trim(),
           lineNumber: lineNumber,
           isSelection: true,
-          targetFilename: getMainFilename()
+          targetFilename: getMainFilename(),
+          files: getAllProjectFiles()
         };
 
         $http.post('/api/projects/' + $routeParams.projectId + '/ai/run-and-explain', payload)
@@ -1968,8 +2085,11 @@ app.controller('IdeCtrl',
           code: getMainProgramCode(),
           errorOutput: errOutput,
           runCompletedCleanly: !hasErr,
+          useExistingOutput: true,
+          forceRecheck: false,
           variables: $scope.watchVariables || [],
           targetFilename: getMainFilename(),
+          files: getAllProjectFiles(),
           level: 3
         };
 
@@ -2021,7 +2141,8 @@ app.controller('IdeCtrl',
           selection: selectedText,
           lineNumber: lineNum,
           isSelection: isLineMode,
-          targetFilename: getMainFilename()
+          targetFilename: getMainFilename(),
+          files: getAllProjectFiles()
         };
 
         $http.post('/api/projects/' + $routeParams.projectId + '/ai/run-and-explain', payload)

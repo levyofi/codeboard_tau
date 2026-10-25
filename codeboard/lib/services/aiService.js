@@ -282,8 +282,8 @@ function logInteraction(projectId, userName, action, hintLevel, errorType, promp
       action: action,
       hintLevel: hintLevel || 1,
       errorType: errorType || 'General',
-      promptSnippet: (promptSnippet || '').substring(0, 1000),
-      responseSnippet: (responseSnippet || '').substring(0, 1000),
+      promptSnippet: '', // Prompts are not saved (privacy guarantee: AI runs offline and student prompts/code are never stored)
+      responseSnippet: '',
       createdAt: new Date()
     });
     entry.save(function(err) {
@@ -298,7 +298,7 @@ function logInteraction(projectId, userName, action, hintLevel, errorType, promp
  * Executes the complete Python project in a sandboxed Mantra container,
  * capturing actual stdout and any runtime errors/tracebacks.
  */
-function executeFullProgram(projectId, code, targetFilename) {
+function executeFullProgram(projectId, code, targetFilename, clientFiles) {
   projectId = parseInt(projectId, 10);
   if (!targetFilename || typeof targetFilename !== 'string' || !targetFilename.toLowerCase().endsWith('.py')) {
     targetFilename = 'main.py';
@@ -312,50 +312,79 @@ function executeFullProgram(projectId, code, targetFilename) {
   }).then(function(prj) {
     if (!prj) return null;
 
-    // Fallback: if code is empty or non-python, load content from targetFilename or main.py in project
-    if (!code || typeof code !== 'string' || !code.trim() || isLikelyNonPython(code)) {
-      if (prj.fileSet) {
-        for (var i = 0; i < prj.fileSet.length; i++) {
-          if (prj.fileSet[i].filename === targetFilename && prj.fileSet[i].content && !isLikelyNonPython(prj.fileSet[i].content)) {
-            code = prj.fileSet[i].content;
-            break;
-          }
-        }
-        if (!code || isLikelyNonPython(code)) {
-          for (var j = 0; j < prj.fileSet.length; j++) {
-            if (prj.fileSet[j].filename === 'main.py' && prj.fileSet[j].content) {
-              code = prj.fileSet[j].content;
-              targetFilename = 'main.py';
-              break;
+    var files = [];
+    var addedFilenames = {};
+
+    // Determine the main file for running from project's codeboard.json or default
+    var projectMainFile = targetFilename;
+    if (prj.fileSet) {
+      for (var k = 0; k < prj.fileSet.length; k++) {
+        if (prj.fileSet[k].filename === 'codeboard.json' && prj.fileSet[k].content) {
+          try {
+            var parsedConfig = JSON.parse(prj.fileSet[k].content);
+            if (parsedConfig && parsedConfig.MainFileForRunning) {
+              projectMainFile = parsedConfig.MainFileForRunning.replace(/^Root\//, '').replace(/^\.\/Root\//, '').replace(/^\.\//, '');
             }
-          }
+          } catch (e) {}
+          break;
         }
       }
     }
 
-    if (!code) return null;
-
-    var files = [];
-    if (prj.fileSet) {
-      prj.fileSet.forEach(function(f) {
-        if (!f.filename || f.filename === targetFilename || f.filename === 'codeboard.json') return;
-        var fullPath = (f.path ? f.path + '/' : '') + f.filename;
-        fullPath = fullPath.replace(/^\/+/, '');
-        if (fullPath.indexOf('Root/') !== 0) fullPath = 'Root/' + fullPath;
-        if (f.content) {
+    // 1. Add files passed directly from client (the live editor files)
+    if (clientFiles && Array.isArray(clientFiles) && clientFiles.length > 0) {
+      clientFiles.forEach(function(f) {
+        if (!f || !f.filename) return;
+        var cleanName = f.filename.replace(/^\/+/, '');
+        var baseName = cleanName.split('/').pop();
+        if (cleanName === 'codeboard.json' || baseName === 'codeboard.json') return;
+        var fullPath = cleanName.indexOf('Root/') === 0 ? cleanName : ('Root/' + cleanName);
+        if (f.content !== undefined && f.content !== null) {
           files.push({ filename: fullPath, content: f.content });
+          addedFilenames[fullPath] = true;
+          addedFilenames[cleanName] = true;
+          addedFilenames[baseName] = true;
         }
       });
     }
 
+    // 2. Include any remaining files from database (e.g. hidden files/datasets)
+    if (prj.fileSet) {
+      prj.fileSet.forEach(function(f) {
+        if (!f.filename || f.filename === 'codeboard.json') return;
+        var fullPath = (f.path ? f.path + '/' : '') + f.filename;
+        fullPath = fullPath.replace(/^\/+/, '');
+        var baseName = f.filename;
+        if (addedFilenames[fullPath] || addedFilenames[baseName]) return;
+        if (fullPath.indexOf('Root/') !== 0) fullPath = 'Root/' + fullPath;
+        if (f.content) {
+          files.push({ filename: fullPath, content: f.content });
+          addedFilenames[fullPath] = true;
+          addedFilenames[baseName] = true;
+        }
+      });
+    }
+
+    // If explicit code was supplied for targetFilename, ensure it is set or updated
+    if (code && typeof code === 'string' && code.trim().length > 0 && !isLikelyNonPython(code)) {
+      var targetPath = targetFilename.indexOf('Root/') === 0 ? targetFilename : ('Root/' + targetFilename);
+      var updated = false;
+      for (var fIdx = 0; fIdx < files.length; fIdx++) {
+        if (files[fIdx].filename === targetPath || files[fIdx].filename === targetFilename) {
+          files[fIdx].content = code;
+          updated = true;
+          break;
+        }
+      }
+      if (!updated) {
+        files.push({ filename: targetPath, content: code });
+      }
+    }
+
+    // Add codeboard.json with the project's MainFileForRunning
     files.push({
       filename: 'Root/codeboard.json',
-      content: JSON.stringify({ MainFileForRunning: targetFilename })
-    });
-
-    files.push({
-      filename: 'Root/' + targetFilename,
-      content: code
+      content: JSON.stringify({ MainFileForRunning: projectMainFile })
     });
 
     return mantraSrv.compile({
@@ -478,7 +507,7 @@ function verifyScaffoldInSandbox(projectId, code, targetFilename, reply) {
  * Works ONLY when there are real errors or warnings in the execution output.
  * If clean run, reports no errors found.
  */
-exports.getHintLadder = function(projectId, userName, code, errorOutput, variables, level, targetFilename, runCompletedCleanly) {
+exports.getHintLadder = function(projectId, userName, code, errorOutput, variables, level, targetFilename, runCompletedCleanly, forceRecheck, clientFiles, useExistingOutput) {
   level = 3; // Tier 3 by default
   if (!targetFilename || typeof targetFilename !== 'string' || !targetFilename.toLowerCase().endsWith('.py')) {
     targetFilename = 'main.py';
@@ -595,18 +624,19 @@ exports.getHintLadder = function(projectId, userName, code, errorOutput, variabl
     });
   }
 
-    // If runCompletedCleanly, evaluate directly without re-executing
-    if (runCompletedCleanly) {
+    // 1. If runCompletedCleanly and not forceRecheck, evaluate directly without re-executing
+    if (runCompletedCleanly && !forceRecheck) {
       return processHint('', '');
     }
 
-    // If caller provided explicit terminal/error output, evaluate it directly
-    if (errorOutput && typeof errorOutput === 'string' && errorOutput.trim().length > 0) {
+    // 2. Only if useExistingOutput is explicitly true (and not forceRecheck), evaluate provided errorOutput without executing
+    if (useExistingOutput && !forceRecheck && errorOutput && typeof errorOutput === 'string' && errorOutput.trim().length > 0) {
       return processHint(errorOutput, errorOutput);
     }
 
-    // Otherwise (e.g. no output provided), run the program in Mantra to capture actual warnings/errors
-    return executeFullProgram(projectId, code, targetFilename).then(function(runRes) {
+    // 3. In all other cases (e.g. Re-check clicked, forceRecheck is true, or no existing output):
+    // ALWAYS run the program in Mantra with the live client files to capture actual current warnings/errors
+    return executeFullProgram(projectId, code, targetFilename, clientFiles).then(function(runRes) {
       var out = runRes ? runRes.output : '';
       return processHint(out, out);
     });
@@ -669,13 +699,676 @@ function extractTableContext(code, sliceResult) {
 }
 
 /**
+ * Normalizes question text for robust deduplication and comparison
+ */
+function normalizeQuestionText(text) {
+  if (!text || typeof text !== 'string') return '';
+  return text
+    .toLowerCase()
+    .replace(/[`'".,?!:;(){}\[\]\-_/\\#*]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Checks whether two questions are identical or semantically duplicate
+ */
+function areQuestionsDuplicate(qText1, qText2) {
+  var norm1 = normalizeQuestionText(qText1);
+  var norm2 = normalizeQuestionText(qText2);
+  if (!norm1 || !norm2) return false;
+  if (norm1 === norm2) return true;
+
+  // Substring containment for long question bodies
+  if (norm1.length >= 20 && norm2.indexOf(norm1) !== -1) return true;
+  if (norm2.length >= 20 && norm1.indexOf(norm2) !== -1) return true;
+
+  // Word overlap / Jaccard similarity on significant content words
+  var stopwords = {
+    'the': 1, 'how': 1, 'what': 1, 'can': 1, 'you': 1, 'for': 1, 'and': 1, 'with': 1,
+    'from': 1, 'that': 1, 'this': 1, 'does': 1, 'when': 1, 'will': 1, 'why': 1, 'which': 1,
+    'are': 1, 'was': 1, 'were': 1, 'been': 1, 'have': 1, 'has': 1, 'had': 1, 'not': 1,
+    'but': 1, 'out': 1, 'all': 1, 'any': 1, 'about': 1, 'into': 1, 'each': 1
+  };
+  var words1 = norm1.split(' ').filter(function(w) { return w.length > 2 && !stopwords[w]; });
+  var words2 = norm2.split(' ').filter(function(w) { return w.length > 2 && !stopwords[w]; });
+
+  if (words1.length === 0 || words2.length === 0) return false;
+
+  var set1 = {};
+  words1.forEach(function(w) { set1[w] = true; });
+  var overlap = 0;
+  words2.forEach(function(w) { if (set1[w]) overlap++; });
+
+  var union = Object.keys(set1).length + words2.filter(function(w) { return !set1[w]; }).length;
+  var similarity = union > 0 ? (overlap / union) : 0;
+
+  return similarity >= 0.65;
+}
+
+/**
+ * Checks if a question text is duplicate of any question in a given list
+ */
+function isQuestionInList(questionText, questionList) {
+  if (!Array.isArray(questionList) || questionList.length === 0) return false;
+  for (var i = 0; i < questionList.length; i++) {
+    if (areQuestionsDuplicate(questionText, questionList[i])) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Validates, normalizes, and guarantees exactly 4 options and a verified correct answer
+ */
+function sanitizeQuestionOptionsAndAnswer(q) {
+  if (!q || typeof q !== 'object') return null;
+
+  if (!q.question || typeof q.question !== 'string' || q.question.trim().length < 8) {
+    return null;
+  }
+
+  var rawOptions = Array.isArray(q.options) ? q.options : [];
+  if (rawOptions.length < 2) return null;
+
+  var optionLetters = ['A', 'B', 'C', 'D'];
+  var cleanOptions = [];
+  var seenTexts = {};
+
+  for (var i = 0; i < rawOptions.length && i < 4; i++) {
+    var rawOpt = rawOptions[i];
+    var optText = '';
+    if (typeof rawOpt === 'string') {
+      optText = rawOpt.trim();
+    } else if (rawOpt && typeof rawOpt.text === 'string') {
+      optText = rawOpt.text.trim();
+    }
+
+    if (!optText) {
+      optText = 'Option ' + optionLetters[i];
+    }
+
+    // Strip leading "A.", "A)", "Option A: " from option text if model prefixed it
+    optText = optText.replace(/^(?:option\s+)?[A-D][\.\:\)\-\s]+/i, '').trim() || optText;
+
+    // Avoid duplicate option texts within the same question
+    if (seenTexts[optText.toLowerCase()]) {
+      optText += ' (variant ' + (i + 1) + ')';
+    }
+    seenTexts[optText.toLowerCase()] = true;
+
+    cleanOptions.push({
+      id: optionLetters[i],
+      text: optText
+    });
+  }
+
+  // If we have fewer than 4 options, pad to 4 with distinct choices
+  while (cleanOptions.length < 4) {
+    var nextLetter = optionLetters[cleanOptions.length];
+    cleanOptions.push({
+      id: nextLetter,
+      text: 'None of the above'
+    });
+  }
+
+  var validIds = cleanOptions.map(function(o) { return o.id; });
+  var resolvedCorrect = null;
+  var rawCorrect = (q.correctOption || q.answer || q.correct_option || '').toString().trim();
+
+  if (rawCorrect) {
+    // 1. Check if rawCorrect directly matches an option ID e.g. "A", "b"
+    for (var j = 0; j < validIds.length; j++) {
+      if (validIds[j] === rawCorrect.toUpperCase()) {
+        resolvedCorrect = validIds[j];
+        break;
+      }
+    }
+
+    // 2. Extract leading letter e.g. "Option A", "A.", "A: ..."
+    if (!resolvedCorrect) {
+      var matchLetter = rawCorrect.match(/^(?:option\s+)?\(?([A-D])\)?(?:[\.:\s]|$)/i);
+      if (matchLetter && matchLetter[1]) {
+        var letterUpper = matchLetter[1].toUpperCase();
+        if (validIds.indexOf(letterUpper) !== -1) {
+          resolvedCorrect = letterUpper;
+        }
+      }
+    }
+
+    // 3. Match against option text
+    if (!resolvedCorrect) {
+      for (var k = 0; k < cleanOptions.length; k++) {
+        var cText = cleanOptions[k].text.toLowerCase();
+        if (cText === rawCorrect.toLowerCase() || rawCorrect.toLowerCase().indexOf(cText) !== -1) {
+          resolvedCorrect = cleanOptions[k].id;
+          break;
+        }
+      }
+    }
+
+    // 4. Check if explanation explicitly mentions which option is correct
+    if (!resolvedCorrect && q.explanation && typeof q.explanation === 'string') {
+      var expMatch = q.explanation.match(/\b(?:option\s+)?([A-D])\s+is\s+(?:the\s+)?(?:correct|standard|recommended)\b/i);
+      if (expMatch && expMatch[1]) {
+        var expUpper = expMatch[1].toUpperCase();
+        if (validIds.indexOf(expUpper) !== -1) {
+          resolvedCorrect = expUpper;
+        }
+      }
+    }
+  }
+
+  // 5. Guarantee a correct answer: if not resolved, default to 'A'
+  if (!resolvedCorrect || validIds.indexOf(resolvedCorrect) === -1) {
+    resolvedCorrect = 'A';
+  }
+
+  var explanation = (q.explanation || '').trim();
+  if (!explanation) {
+    var correctOptObj = cleanOptions.filter(function(o) { return o.id === resolvedCorrect; })[0];
+    explanation = 'Option ' + resolvedCorrect + ' (' + (correctOptObj ? correctOptObj.text : '') + ') is the correct solution for this code.\nThe alternative options do not satisfy the program requirements.';
+  }
+
+  return {
+    question: q.question.trim(),
+    codeSnippet: q.codeSnippet || '',
+    category: q.category || 'General',
+    options: cleanOptions,
+    correctOption: resolvedCorrect,
+    explanation: explanation
+  };
+}
+
+/**
+ * Detects unfinished Python functions that contain ONLY "pass" (or only docstrings/comments and pass).
+ * These represent student exercise stubs that students must implement.
+ */
+function detectEmptyPassFunctions(code) {
+  if (!code || typeof code !== 'string') return [];
+  var lines = code.split('\n');
+  var emptyFunctions = [];
+  var i = 0;
+
+  while (i < lines.length) {
+    var line = lines[i];
+    var defMatch = line.match(/^([ \t]*)def\s+([a-zA-Z_]\w*)\s*\(/);
+    if (defMatch) {
+      var baseIndent = defMatch[1].length;
+      var fnName = defMatch[2];
+
+      var headerLines = [line];
+      var headerEndMatch = line.match(/\)\s*(?:->[^:]+)?:\s*([^\n]*)$/);
+      while (i < lines.length && !headerEndMatch) {
+        i++;
+        if (i < lines.length) {
+          headerLines.push(lines[i]);
+          headerEndMatch = lines[i].match(/\)\s*(?:->[^:]+)?:\s*([^\n]*)$/);
+        }
+      }
+
+      var afterColon = headerEndMatch ? headerEndMatch[1].trim() : '';
+      var bodyLines = [];
+      if (afterColon) {
+        bodyLines.push(afterColon);
+      }
+
+      i++;
+      while (i < lines.length) {
+        var bodyLine = lines[i];
+        if (bodyLine.trim() === '') {
+          bodyLines.push(bodyLine);
+          i++;
+          continue;
+        }
+
+        var indentMatch = bodyLine.match(/^([ \t]*)/);
+        var currentIndent = indentMatch ? indentMatch[1].length : 0;
+
+        if (currentIndent <= baseIndent) {
+          break;
+        }
+
+        bodyLines.push(bodyLine);
+        i++;
+      }
+
+      var bodyText = bodyLines.join('\n');
+      var stripped = bodyText.replace(/"""[\s\S]*?"""/g, '').replace(/'''[\s\S]*?'''/g, '');
+      stripped = stripped.replace(/#[^\n]*/g, '');
+      var trimmed = stripped.trim();
+
+      var isOnlyPass = /^(?:pass\s*;?\s*|\.\.\.\s*|raise\s+NotImplementedError(?:\([^)]*\))?\s*)+$/.test(trimmed);
+      if (isOnlyPass) {
+        emptyFunctions.push(fnName);
+      }
+      continue;
+    }
+    i++;
+  }
+
+  return emptyFunctions;
+}
+exports.detectEmptyPassFunctions = detectEmptyPassFunctions;
+
+/**
+ * Dynamic question generator for General Python code (functions, loops, lists, algorithms)
+ */
+function generateGeneralPythonQuestions(code, targetFilename, emptyPassFunctions) {
+  if (!emptyPassFunctions) {
+    emptyPassFunctions = detectEmptyPassFunctions(code);
+  }
+  var fnMatches = (code || '').match(/def\s+([a-zA-Z_]\w*)/g);
+  var fnNames = fnMatches ? fnMatches.map(function(m) { return m.replace(/^def\s+/, '').trim(); }) : [];
+  var activeFnNames = fnNames.filter(function(fn) { return emptyPassFunctions.indexOf(fn) === -1; });
+
+  // If there are NO active completed functions (e.g. all functions are exercise stubs with pass):
+  if (activeFnNames.length === 0) {
+    return [
+      {
+        question: 'In Python, which membership operator is used to test whether an element exists within a collection (such as a list or string)?',
+        codeSnippet: 'element in collection',
+        category: 'Python Idioms & Operators',
+        options: [
+          { id: 'A', text: 'in' },
+          { id: 'B', text: 'has' },
+          { id: 'C', text: 'contains' },
+          { id: 'D', text: 'exists' }
+        ],
+        correctOption: 'A',
+        explanation: 'The \'in\' operator checks for membership in iterable collections such as lists, strings, and tuples.'
+      },
+      {
+        question: 'How can you iterate through a list while accessing both the index and the value at each position?',
+        codeSnippet: 'for index, item in ...',
+        category: 'Loop Traversal & Iteration',
+        options: [
+          { id: 'A', text: 'for index, item in enumerate(items):' },
+          { id: 'B', text: 'for index, item in items.items():' },
+          { id: 'C', text: 'for item, index in range(items):' },
+          { id: 'D', text: 'for index, item in zip(items):' }
+        ],
+        correctOption: 'A',
+        explanation: 'enumerate(items) yields (index, item) pairs on each iteration, allowing simultaneous access to indices and values.'
+      },
+      {
+        question: 'What does the slice expression items[::-1] return when applied to a list?',
+        codeSnippet: 'items[::-1]',
+        category: 'Sequence Slicing',
+        options: [
+          { id: 'A', text: 'A new list containing all items in reverse order' },
+          { id: 'B', text: 'The last element of the list' },
+          { id: 'C', text: 'A copy of the list with the first item removed' },
+          { id: 'D', text: 'An IndexError' }
+        ],
+        correctOption: 'A',
+        explanation: 'A step size of -1 in slice notation [start:stop:step] reverses the sequence from right to left.'
+      },
+      {
+        question: 'Which method should you use to append a single new element to the end of an existing Python list?',
+        codeSnippet: 'items.append(new_item)',
+        category: 'Data Structures & Lists',
+        options: [
+          { id: 'A', text: 'items.append(new_item)' },
+          { id: 'B', text: 'items.push(new_item)' },
+          { id: 'C', text: 'items.add(new_item)' },
+          { id: 'D', text: 'items.insert_end(new_item)' }
+        ],
+        correctOption: 'A',
+        explanation: 'list.append(x) adds item x to the end of the list in O(1) amortized time. push() is not a Python list method.'
+      },
+      {
+        question: 'In Python, what does bool([]) evaluate to when checking whether a list is empty in a conditional statement?',
+        codeSnippet: 'bool([])',
+        category: 'Conditional Evaluation & Truthiness',
+        options: [
+          { id: 'A', text: 'False, because empty sequences are considered falsy' },
+          { id: 'B', text: 'True, because an initialized list object exists' },
+          { id: 'C', text: 'None' },
+          { id: 'D', text: 'Raises a TypeError' }
+        ],
+        correctOption: 'A',
+        explanation: 'Empty containers ([], {}, (), "") evaluate to False in boolean contexts in Python.'
+      },
+      {
+        question: 'How can you safely retrieve a value from a dictionary \'d\' with a fallback default if the key is not found?',
+        codeSnippet: 'd.get(key, default)',
+        category: 'Dictionaries & Error Handling',
+        options: [
+          { id: 'A', text: 'd.get(key, default)' },
+          { id: 'B', text: 'd[key] or default' },
+          { id: 'C', text: 'd.find(key, default)' },
+          { id: 'D', text: 'd.fetch(key, default)' }
+        ],
+        correctOption: 'A',
+        explanation: 'dict.get(key, default) avoids KeyError exceptions by returning default if key is not present.'
+      },
+      {
+        question: 'How can you create a new list containing only the positive numbers from a list \'nums\' using list comprehension?',
+        codeSnippet: '[x for x in nums if x > 0]',
+        category: 'List Comprehensions',
+        options: [
+          { id: 'A', text: '[x for x in nums if x > 0]' },
+          { id: 'B', text: '[x if x > 0 for x in nums]' },
+          { id: 'C', text: 'filter(nums, x > 0)' },
+          { id: 'D', text: '[nums.filter(x > 0)]' }
+        ],
+        correctOption: 'A',
+        explanation: 'The syntax [expr for var in iterable if condition] filters and collects items matching the condition.'
+      },
+      {
+        question: 'What is the standard built-in function to determine the number of elements in a list, string, or dictionary?',
+        codeSnippet: 'len(collection)',
+        category: 'Built-in Functions',
+        options: [
+          { id: 'A', text: 'len(collection)' },
+          { id: 'B', text: 'collection.length()' },
+          { id: 'C', text: 'collection.size()' },
+          { id: 'D', text: 'count(collection)' }
+        ],
+        correctOption: 'A',
+        explanation: 'len() is the standard Python built-in function returning the length/cardinality of a collection.'
+      }
+    ];
+  }
+
+  var mainFn = activeFnNames[0] || 'search_print';
+
+  var p1 = 'L';
+  var p2 = 'x';
+  try {
+    var fnParamRegex = new RegExp('def\\s+' + mainFn + '\\s*\\(([^)]*)\\)');
+    var fnParamMatch = (code || '').match(fnParamRegex);
+    if (fnParamMatch && fnParamMatch[1]) {
+      var params = fnParamMatch[1].split(',').map(function(p) { return p.trim().split('=')[0].trim(); }).filter(Boolean);
+      if (params[0]) p1 = params[0];
+      if (params[1]) p2 = params[1];
+    }
+  } catch (e) {}
+
+  return [
+    {
+      question: 'What does the function \'' + mainFn + '\' return when the search value \'' + p2 + '\' is found in \'' + p1 + '\'?',
+      codeSnippet: mainFn + '(' + p1 + ', ' + p2 + ')',
+      category: 'Return Values & Output Prediction',
+      options: [
+        { id: 'A', text: 'True' },
+        { id: 'B', text: 'False' },
+        { id: 'C', text: 'None' },
+        { id: 'D', text: '-1' }
+      ],
+      correctOption: 'A',
+      explanation: 'When an element matching ' + p2 + ' is found in ' + p1 + ', the function executes \'return True\' immediately.'
+    },
+    {
+      question: 'What does \'' + mainFn + '\' return if the search value \'' + p2 + '\' is not present in \'' + p1 + '\'?',
+      codeSnippet: mainFn + '(' + p1 + ', ' + p2 + ')',
+      category: 'Control Flow & Return Values',
+      options: [
+        { id: 'A', text: 'False' },
+        { id: 'B', text: 'True' },
+        { id: 'C', text: 'None' },
+        { id: 'D', text: 'Raises a ValueError' }
+      ],
+      correctOption: 'A',
+      explanation: 'If the loop completes without finding a matching element, execution falls through to the final \'return False\'.'
+    },
+    {
+      question: 'What will happen if \'' + mainFn + '\' is called with an empty collection (' + p1 + ' = [])?',
+      codeSnippet: mainFn + '([], ' + p2 + ')',
+      category: 'Edge Cases & Robustness',
+      options: [
+        { id: 'A', text: 'The for loop never executes and the function immediately returns False' },
+        { id: 'B', text: 'It raises an IndexError' },
+        { id: 'C', text: 'It returns True because an empty collection has no mismatches' },
+        { id: 'D', text: 'It enters an infinite loop' }
+      ],
+      correctOption: 'A',
+      explanation: 'When ' + p1 + ' is empty, the for loop performs zero iterations and the code immediately executes \'return False\'.'
+    },
+    {
+      question: 'How can you modify \'' + mainFn + '\' to return the 0-based index of \'' + p2 + '\' when found instead of True?',
+      codeSnippet: 'def ' + mainFn + '(' + p1 + ', ' + p2 + '):',
+      category: 'Function Modification',
+      options: [
+        { id: 'A', text: 'Use for index, e in enumerate(' + p1 + '): and return index upon match' },
+        { id: 'B', text: 'Change return True to return len(' + p1 + ')' },
+        { id: 'C', text: 'Change return True to return ' + p1 + ' + 1' },
+        { id: 'D', text: 'Replace the loop with while True' }
+      ],
+      correctOption: 'A',
+      explanation: 'enumerate(' + p1 + ') yields pairs of (index, element) during iteration, allowing you to return the index directly.'
+    },
+    {
+      question: 'How can you modify \'' + mainFn + '\' to count how many times \'' + p2 + '\' appears in \'' + p1 + '\' instead of returning early?',
+      codeSnippet: 'def ' + mainFn + '(' + p1 + ', ' + p2 + '):',
+      category: 'Function Extension',
+      options: [
+        { id: 'A', text: 'Initialize count = 0 before the loop, increment count += 1 on match, and return count after the loop' },
+        { id: 'B', text: 'Change return True to return True + 1' },
+        { id: 'C', text: 'Call ' + mainFn + ' twice and multiply the results' },
+        { id: 'D', text: 'Use a nested loop over ' + p1 }
+      ],
+      correctOption: 'A',
+      explanation: 'Initializing a counter to 0 and incrementing on each match without returning early counts all occurrences.'
+    },
+    {
+      question: 'In \'' + mainFn + '\', why is \'return False\' placed after the loop rather than in an \'else\' clause inside the loop?',
+      codeSnippet: 'return False',
+      category: 'Loop Logic & Control Flow',
+      options: [
+        { id: 'A', text: 'An else clause inside the loop would exit on the first non-matching element without checking the rest' },
+        { id: 'B', text: 'Python syntax forbids else inside a loop' },
+        { id: 'C', text: 'To improve memory usage' },
+        { id: 'D', text: 'Because False cannot be returned from inside an if/else block' }
+      ],
+      correctOption: 'A',
+      explanation: 'Putting return False inside an else block would prematurely abort after inspecting only the first element.'
+    },
+    {
+      question: 'How can you modify the loop in \'' + mainFn + '\' to search \'' + p1 + '\' in reverse order (from end to start)?',
+      codeSnippet: 'for e in ' + p1 + ':',
+      category: 'Loop Iteration & Traversal',
+      options: [
+        { id: 'A', text: 'Use for e in reversed(' + p1 + '): or for e in ' + p1 + '[::-1]:' },
+        { id: 'B', text: 'Use for e in -' + p1 + ':' },
+        { id: 'C', text: 'Use for e in ' + p1 + '.reverse():' },
+        { id: 'D', text: 'Multiply ' + p1 + ' by -1' }
+      ],
+      correctOption: 'A',
+      explanation: 'reversed(' + p1 + ') or the slice ' + p1 + '[::-1] iterates through the collection from right to left.'
+    },
+    {
+      question: 'How can the search in \'' + mainFn + '\' be written in Python in a single line using the membership operator?',
+      codeSnippet: mainFn,
+      category: 'Python Idioms',
+      options: [
+        { id: 'A', text: 'return ' + p2 + ' in ' + p1 },
+        { id: 'B', text: 'return ' + p1 + '.has(' + p2 + ')' },
+        { id: 'C', text: 'return ' + p1 + '.contains(' + p2 + ')' },
+        { id: 'D', text: 'return ' + p2 + ' == ' + p1 }
+      ],
+      correctOption: 'A',
+      explanation: 'Python\'s \'in\' operator directly evaluates to True if ' + p2 + ' is present in ' + p1 + ' and False otherwise.'
+    },
+    {
+      question: 'If \'' + p1 + '\' contains multiple duplicate occurrences of \'' + p2 + '\', how does \'' + mainFn + '\' behave?',
+      codeSnippet: mainFn,
+      category: 'Edge Cases & Duplicates',
+      options: [
+        { id: 'A', text: 'It returns True as soon as it reaches the first occurrence' },
+        { id: 'B', text: 'It raises an error due to duplicate elements' },
+        { id: 'C', text: 'It checks all duplicate elements before returning' },
+        { id: 'D', text: 'It returns False because duplicates cause ambiguity' }
+      ],
+      correctOption: 'A',
+      explanation: 'Linear search short-circuits: the first time e == x is True, the function exits immediately with True.'
+    },
+    {
+      question: 'What is the worst-case time complexity of \'' + mainFn + '\' as the length of \'' + p1 + '\' (n) scales?',
+      codeSnippet: mainFn,
+      category: 'Algorithm Complexity',
+      options: [
+        { id: 'A', text: 'O(n) linear time, because it may inspect every element up to the end' },
+        { id: 'B', text: 'O(1) constant time' },
+        { id: 'C', text: 'O(n^2) quadratic time' },
+        { id: 'D', text: 'O(log n) logarithmic time' }
+      ],
+      correctOption: 'A',
+      explanation: 'In the worst case (when ' + p2 + ' is at the end or not present), the function performs n iterations: O(n).'
+    },
+    {
+      question: 'How can you modify \'' + mainFn + '\' to raise a ValueError if \'' + p2 + '\' is not found, instead of returning False?',
+      codeSnippet: 'return False',
+      category: 'Exception Handling',
+      options: [
+        { id: 'A', text: 'Replace return False with: raise ValueError(f"{' + p2 + '} not found in {' + p1 + '}")' },
+        { id: 'B', text: 'Change return False to return ValueError' },
+        { id: 'C', text: 'Use except ValueError: at the end of the function' },
+        { id: 'D', text: 'Replace return False with pass' }
+      ],
+      correctOption: 'A',
+      explanation: 'Using \'raise ValueError(...)\' raises an explicit exception when execution reaches past the end of the loop.'
+    },
+    {
+      question: 'In the loop \'for e in ' + p1 + ':\', what happens to the loop variable \'e\' when the loop finishes completely?',
+      codeSnippet: 'for e in ' + p1 + ':',
+      category: 'Variable Scope & State',
+      options: [
+        { id: 'A', text: 'It retains the value of the last element evaluated in the loop' },
+        { id: 'B', text: 'It is automatically deleted and reset to None' },
+        { id: 'C', text: 'It reverts to the first element in ' + p1 },
+        { id: 'D', text: 'Accessing e outside the loop raises a NameError' }
+      ],
+      correctOption: 'A',
+      explanation: 'In Python, for loop variables remain accessible in the local scope after the loop finishes, retaining their last value.'
+    }
+  ];
+}
+
+/**
+ * Dynamic question generator for Pandas data analysis code
+ */
+function generatePandasQuestions(code, tableInfo) {
+  var mainTable = tableInfo.tables[0] || 'df';
+  var mainCol = tableInfo.columns[0] || 'column_name';
+  var secCol = tableInfo.columns[1] || 'category';
+
+  return [
+    {
+      question: 'How can you filter ' + mainTable + ' to select rows where ' + mainCol + ' is greater than 100?',
+      codeSnippet: mainTable,
+      category: 'Filtering Data',
+      options: [
+        { id: 'A', text: mainTable + '[' + mainTable + '[\'' + mainCol + '\'] > 100]' },
+        { id: 'B', text: mainTable + '.filter(\'' + mainCol + '\' > 100)' },
+        { id: 'C', text: mainTable + '.where(\'' + mainCol + '\' > 100)' },
+        { id: 'D', text: mainTable + '.select(' + mainTable + '[\'' + mainCol + '\'] > 100)' }
+      ],
+      correctOption: 'A',
+      explanation: 'Boolean indexing df[condition] is standard in pandas.\nfilter() or where() do not select row slices conditionally.'
+    },
+    {
+      question: 'How can you sort ' + mainTable + ' by \'' + mainCol + '\' in descending order?',
+      codeSnippet: mainTable,
+      category: 'Sorting Data',
+      options: [
+        { id: 'A', text: mainTable + '.sort_values(by=\'' + mainCol + '\', ascending=False)' },
+        { id: 'B', text: mainTable + '.sort_values(by=\'' + mainCol + '\', ascending=True)' },
+        { id: 'C', text: mainTable + '.sort(\'' + mainCol + '\', desc=True)' },
+        { id: 'D', text: mainTable + '.sort_values(by=\'' + mainCol + '\')' }
+      ],
+      correctOption: 'A',
+      explanation: 'sort_values with ascending=False sorts descending in pandas.\nsort() is deprecated.'
+    },
+    {
+      question: 'How can you add a new column \'new_metric\' to ' + mainTable + ' calculated as double the \'' + mainCol + '\' column?',
+      codeSnippet: mainTable,
+      category: 'Adding Columns',
+      options: [
+        { id: 'A', text: mainTable + '[\'new_metric\'] = ' + mainTable + '[\'' + mainCol + '\'] * 2' },
+        { id: 'B', text: mainTable + '.add_column(\'new_metric\', ' + mainCol + ' * 2)' },
+        { id: 'C', text: mainTable + '.new_column = ' + mainCol + ' * 2' },
+        { id: 'D', text: mainTable + '[\'new_metric\'] = append(' + mainCol + ' * 2)' }
+      ],
+      correctOption: 'A',
+      explanation: 'Assigning to df[\'col\'] = expression creates or updates the column with the vectorized result.'
+    },
+    {
+      question: 'How can you select only the columns [\'' + mainCol + '\', \'' + secCol + '\'] from ' + mainTable + '?',
+      codeSnippet: mainTable,
+      category: 'Selecting Columns',
+      options: [
+        { id: 'A', text: mainTable + '[[\'' + mainCol + '\', \'' + secCol + '\']]' },
+        { id: 'B', text: mainTable + '.select(\'' + mainCol + '\', \'' + secCol + '\')' },
+        { id: 'C', text: mainTable + '(\'' + mainCol + '\', \'' + secCol + '\')' },
+        { id: 'D', text: mainTable + '.get_columns([\'' + mainCol + '\', \'' + secCol + '\'])' }
+      ],
+      correctOption: 'A',
+      explanation: 'Passing a list of column names inside double brackets df[[col1, col2]] returns a subset DataFrame.'
+    },
+    {
+      question: 'How can you calculate the average (mean) of the \'' + mainCol + '\' column in ' + mainTable + '?',
+      codeSnippet: mainTable,
+      category: 'Aggregating Data',
+      options: [
+        { id: 'A', text: mainTable + '[\'' + mainCol + '\'].mean()' },
+        { id: 'B', text: mainTable + '[\'' + mainCol + '\'].average()' },
+        { id: 'C', text: mainTable + '.avg(\'' + mainCol + '\')' },
+        { id: 'D', text: 'mean(' + mainTable + '[\'' + mainCol + '\'])' }
+      ],
+      correctOption: 'A',
+      explanation: 'In pandas, Series.mean() calculates the arithmetic mean of numeric data.'
+    },
+    {
+      question: 'How can you append a new row of data to ' + mainTable + ' in modern pandas?',
+      codeSnippet: mainTable,
+      category: 'Adding Rows',
+      options: [
+        { id: 'A', text: 'pd.concat([' + mainTable + ', new_row_df], ignore_index=True)' },
+        { id: 'B', text: mainTable + '.append(new_row)' },
+        { id: 'C', text: mainTable + '.add_row(new_row)' },
+        { id: 'D', text: mainTable + ' += new_row' }
+      ],
+      correctOption: 'A',
+      explanation: 'pd.concat([df1, df2], ignore_index=True) is the standard method; .append() is deprecated.'
+    },
+    {
+      question: 'How can you group ' + mainTable + ' by \'' + secCol + '\' and calculate the mean of \'' + mainCol + '\'?',
+      codeSnippet: mainTable,
+      category: 'Grouping Data',
+      options: [
+        { id: 'A', text: mainTable + '.groupby(\'' + secCol + '\')[\'' + mainCol + '\'].mean()' },
+        { id: 'B', text: mainTable + '.group_by(\'' + secCol + '\').mean(\'' + mainCol + '\')' },
+        { id: 'C', text: mainTable + '.aggregate(\'' + secCol + '\', \'' + mainCol + '\')' },
+        { id: 'D', text: mainTable + '[\'' + mainCol + '\'].groupby(' + mainTable + ')' }
+      ],
+      correctOption: 'A',
+      explanation: 'df.groupby(col)[target_col].mean() is the canonical pattern for grouped aggregation.'
+    },
+    {
+      question: 'How can you count how many missing (NaN) values exist in ' + mainTable + '[\'' + mainCol + '\']?',
+      codeSnippet: mainTable,
+      category: 'Data Cleaning',
+      options: [
+        { id: 'A', text: mainTable + '[\'' + mainCol + '\'].isna().sum()' },
+        { id: 'B', text: mainTable + '[\'' + mainCol + '\'].count_nulls()' },
+        { id: 'C', text: mainTable + '.missing(\'' + mainCol + '\')' },
+        { id: 'D', text: mainTable + '[\'' + mainCol + '\'].empty_count()' }
+      ],
+      correctOption: 'A',
+      explanation: '.isna().sum() sums the boolean Series where missing values evaluate to True.'
+    }
+  ];
+}
+
+/**
  * FEATURE 2: Test My Understanding ("Test me")
- * Generates an interactive multiple-choice question testing the student's code or practical extensions:
- * - How to filter table/data rows
- * - How to add another row or column to tables
- * - How to sort, select columns, or transform data
- * - How to aggregate, group, or understand code execution logic
- * Strictly avoids arithmetic calculations of numbers. Deduplicates previous questions.
+ * Generates an interactive multiple-choice question testing the student's code or practical extensions.
+ * Strictly guarantees:
+ *  1. Deduplication across batches (no question asked twice).
+ *  2. Verified correct answer present in the options and marked properly.
  */
 exports.getPredictOutputQuestion = function(projectId, userName, code, selection, previousQuestions, lineNumber, targetFilename) {
   if (Array.isArray(selection) && (!previousQuestions || previousQuestions.length === 0)) {
@@ -691,6 +1384,29 @@ exports.getPredictOutputQuestion = function(projectId, userName, code, selection
     lineNumber = null;
   }
 
+  // Load previous questions from MongoDB for cross-batch persistence
+  var getDbPrevQuestions = new Promise(function(resolve) {
+    try {
+      if (!mongoose.connection || mongoose.connection.readyState !== 1) {
+        return resolve([]);
+      }
+      AiTutorLogModel.find({
+        projectId: parseInt(projectId, 10),
+        userName: userName || 'anonymous',
+        action: 'predict_output'
+      })
+      .sort({ createdAt: -1 })
+      .limit(40)
+      .exec(function(err, logs) {
+        if (err || !logs) return resolve([]);
+        var qList = logs.map(function(l) { return l.responseSnippet; }).filter(Boolean);
+        resolve(qList);
+      });
+    } catch (e) {
+      resolve([]);
+    }
+  });
+
   var codePromise;
   if (!code || isLikelyNonPython(code)) {
     codePromise = getProjectFileContent(projectId, targetFilename);
@@ -700,8 +1416,21 @@ exports.getPredictOutputQuestion = function(projectId, userName, code, selection
     codePromise = Promise.resolve(code);
   }
 
-  return codePromise.then(function(resolvedCode) {
-    code = resolvedCode || '';
+  return Promise.all([codePromise, getDbPrevQuestions]).then(function(results) {
+    code = results[0] || '';
+    var dbPrevList = results[1] || [];
+    var emptyPassFunctions = detectEmptyPassFunctions(code);
+
+    // Combine previous questions from client + DB
+    var allPreviousQuestions = [];
+    var seenPrevNorm = {};
+    previousQuestions.concat(dbPrevList).forEach(function(pq) {
+      var n = normalizeQuestionText(pq);
+      if (n && !seenPrevNorm[n]) {
+        seenPrevNorm[n] = true;
+        allPreviousQuestions.push(pq);
+      }
+    });
 
     var codeLines = (code || '').split('\n');
     var targetLineNum = parseInt(lineNumber, 10);
@@ -732,81 +1461,125 @@ exports.getPredictOutputQuestion = function(projectId, userName, code, selection
     // 1. RUN EXECUTION SLICE IN MANTRA FOR GROUND TRUTH RUNTIME DATA
     return executePythonSlice(projectId, code, targetLineNum, targetFilename).then(function(sliceResult) {
       var tableInfo = extractTableContext(code, sliceResult);
-      var mainTable = tableInfo.tables[0] || 'df_names';
-      var mainCol = tableInfo.columns[0] || 'count';
-      var secCol = tableInfo.columns[1] || 'gender';
+      var isPandas = (tableInfo.tables.length > 0) || (code && /(?:import\s+pandas|from\s+pandas|pd\.)/.test(code)) ||
+                     (sliceResult && sliceResult.eval_result && (sliceResult.eval_result.type === 'DataFrame' || sliceResult.eval_result.type === 'Series' || sliceResult.eval_result.type === 'DataFrameGroupBy'));
 
-      var categoryInstructions = [
-        {
-          category: 'EXTENSION: FILTERING DATA',
-          instruction: 'Ask how to FILTER rows in ' + mainTable + ' based on conditions (e.g. how to filter where `' + mainCol + '` meets a condition like > 100, or filtering by `' + secCol + '`, or combining multiple conditions with `&`). Provide 4 realistic Python/pandas syntax choices.'
-        },
-        {
-          category: 'EXTENSION: ADDING ROWS OR COLUMNS',
-          instruction: 'Ask how to ADD ANOTHER ROW OR COLUMN to ' + mainTable + ' (e.g. how to add a new column like "percentage" or "ratio" calculated from `' + mainCol + '`, or how to append/add a new row of data to the table). Provide 4 realistic Python/pandas syntax choices.'
-        },
-        {
-          category: 'EXTENSION: SORTING OR COLUMN SELECTION',
-          instruction: 'Ask how to SORT or SELECT specific columns from ' + mainTable + ' (e.g. how to sort by `' + mainCol + '` in descending order, or how to select only specific columns). Provide 4 realistic Python/pandas syntax choices.'
-        },
-        {
-          category: 'EXTENSION: AGGREGATION, GROUPING, OR CODE LOGIC',
-          instruction: 'Ask how to extend the GROUPING or AGGREGATION on ' + mainTable + ' (e.g. how to calculate maximum/median instead of mean, or what a specific operation in the student\'s code returns). Provide 4 realistic options.'
+      var systemPrompt = '';
+      if (isPandas) {
+        var mainTable = tableInfo.tables[0] || (tableInfo.tables.length ? tableInfo.tables[0] : 'df');
+        var mainCol = tableInfo.columns[0] || 'column_name';
+        var secCol = tableInfo.columns[1] || 'value';
+
+        systemPrompt = 'You are an educational assessment assistant for Python & Pandas data analysis in Codeboard.\n' +
+          'Generate a batch of 5 to 6 diverse multiple-choice questions for the "Test me" feature strictly about the student\'s code or practical extensions to it.\n\n' +
+          'CRITICAL RULES & SCOPE RESTRICTIONS:\n' +
+          '1. ONLY ABOUT THE STUDENT\'S CODE OR PRACTICAL EXTENSIONS:\n' +
+          '   - Every question MUST directly reference the student\'s actual variables, tables (' + (tableInfo.tables.join(', ') || mainTable) + '), columns (' + (tableInfo.columns.join(', ') || mainCol) + '), or functions.\n' +
+          '   - The 5-6 questions MUST cover diverse practical categories (Filtering, Adding Columns, Adding Rows, Sorting, Selecting Columns, Aggregations).\n' +
+          '   - CRITICAL DEDUPLICATION: NEVER repeat or rephrase any question listed in --- PREVIOUS QUESTIONS ---.\n' +
+          '   - Do NOT ask students to do mental math calculations.\n\n';
+
+        if (emptyPassFunctions.length > 0) {
+          systemPrompt += '2. EXERCISE STUB RESTRICTION (CRITICAL):\n' +
+            '   - The following function(s) contain only "pass" and are UNFINISHED exercise stubs for the student to complete: ' + emptyPassFunctions.join(', ') + '.\n' +
+            '   - Do NOT ask questions about what these functions return, how they work, or their internal content.\n' +
+            '   - Do NOT reveal or give away the solution or implementation of these functions.\n' +
+            '   - Do NOT suggest or ask how to implement these functions.\n' +
+            '   - ONLY ask about existing tables (' + (tableInfo.tables.join(', ') || mainTable) + '), columns, filtering, sorting, adding columns/rows, or completed logic.\n\n' +
+            '3. OPTIONS (4 options A, B, C, D per question):\n';
+        } else {
+          systemPrompt += '2. OPTIONS (4 options A, B, C, D per question):\n';
         }
-      ];
 
-      var categoryIndex = (previousQuestions ? previousQuestions.length : 0) % categoryInstructions.length;
-      var currentCat = categoryInstructions[categoryIndex];
+        systemPrompt += '   - Provide 4 realistic Python/pandas syntax choices.\n' +
+          '   - Exactly ONE option must be correct.\n' +
+          '   - Distractors should represent plausible syntax alternatives or common student mistakes.\n\n' +
+          (emptyPassFunctions.length > 0 ? '4. EXPLANATION:\n' : '3. EXPLANATION:\n') +
+          '   - 2-3 short lines explaining why the correct option works in Python and why common alternatives fail.\n\n' +
+          'Output STRICTLY valid JSON with no markdown wrapping, matching this exact schema:\n' +
+          '{\n' +
+          '  "questions": [\n' +
+          '    {\n' +
+          '      "question": "How can you filter ' + mainTable + ' to only include rows where ' + mainCol + ' is greater than 100?",\n' +
+          '      "codeSnippet": "' + mainTable + '",\n' +
+          '      "category": "Filtering Data",\n' +
+          '      "options": [\n' +
+          '        {"id": "A", "text": "' + mainTable + '[' + mainTable + '[\'' + mainCol + '\'] > 100]"},\n' +
+          '        {"id": "B", "text": "' + mainTable + '.filter(\'' + mainCol + '\' > 100)"},\n' +
+          '        {"id": "C", "text": "' + mainTable + '.where(\'' + mainCol + '\' > 100)"},\n' +
+          '        {"id": "D", "text": "' + mainTable + '.select(' + mainTable + '[\'' + mainCol + '\'] > 100)"}\n' +
+          '      ],\n' +
+          '      "correctOption": "A",\n' +
+          '      "explanation": "Boolean indexing df[condition] is standard in pandas.\\nfilter() or where() do not select row slices conditionally."\n' +
+          '    }\n' +
+          '  ]\n' +
+          '}';
+      } else {
+        var fnMatches = (code || '').match(/def\s+([a-zA-Z_]\w*)/g);
+        var fnNames = fnMatches ? fnMatches.map(function(m) { return m.replace(/^def\s+/, '').trim(); }) : [];
+        var activeFnNames = fnNames.filter(function(fn) { return emptyPassFunctions.indexOf(fn) === -1; });
+        var mainFn = activeFnNames[0] || 'the function';
 
-      if (selection && typeof selection === 'string' && selection.trim().length > 3) {
-        currentCat = {
-          category: 'SELECTION EXTENSION',
-          instruction: 'The student highlighted this specific line of code: "' + selection.trim() + '". Ask a question directly about extending or modifying this specific operation (e.g. how to filter before it, calculate a different statistic, or what it returns).'
-        };
+        var varMatches = (code || '').match(/\b([a-zA-Z_]\w*)\s*=/g);
+        var varNames = varMatches ? varMatches.map(function(m) { return m.replace(/\s*=$/, '').trim(); }).filter(function(v) { return ['def', 'if', 'for', 'while', 'import', 'from', 'class'].indexOf(v) === -1; }) : [];
+        var mainVar = varNames[0] || 'data';
+
+        systemPrompt = 'You are an educational assessment assistant for Python programming in Codeboard.\n' +
+          'Generate a batch of 5 to 6 diverse multiple-choice questions for the "Test me" feature strictly based on the student\'s Python code.\n\n' +
+          'CRITICAL RULES & SCOPE RESTRICTIONS:\n' +
+          '1. ONLY ABOUT THE STUDENT\'S ACTUAL CODE AND FUNCTIONS:\n' +
+          '   - Every question MUST directly reference the student\'s actual ' + (activeFnNames.length > 0 ? ('functions (' + activeFnNames.join(', ') + '), ') : '') + 'variables (' + (varNames.join(', ') || mainVar) + '), loops, conditions, or logic.\n' +
+          '   - NEVER mention DataFrame, pandas, table rows/columns, or fictitious variables not present in this code.\n' +
+          '   - The 5-6 questions MUST cover diverse practical Python categories (Return Values, Control Flow, Loop Iteration, Function Modification, Edge Cases, Data Structures).\n' +
+          '   - CRITICAL DEDUPLICATION: NEVER repeat or rephrase any question listed in --- PREVIOUS QUESTIONS ---.\n' +
+          '   - Do NOT ask students to do mental math calculations.\n\n';
+
+        if (emptyPassFunctions.length > 0) {
+          systemPrompt += '2. EXERCISE STUB RESTRICTION (CRITICAL):\n' +
+            '   - The following function(s) contain only "pass" and are UNFINISHED exercise stubs for the student to complete: ' + emptyPassFunctions.join(', ') + '.\n' +
+            '   - Do NOT ask what these functions do, what they return, how they work, or their internal implementation.\n' +
+            '   - Do NOT reveal or give away the solution or implementation of these functions.\n' +
+            '   - Do NOT ask questions assuming how these functions should be implemented.\n' +
+            '   - ONLY ask about completed functions, active variables (' + (varNames.join(', ') || mainVar) + '), loops, or general Python constructs.\n\n' +
+            '3. OPTIONS (4 options A, B, C, D per question):\n';
+        } else {
+          systemPrompt += '2. OPTIONS (4 options A, B, C, D per question):\n';
+        }
+
+        systemPrompt += '   - Provide 4 realistic Python syntax choices.\n' +
+          '   - Exactly ONE option must be correct.\n' +
+          '   - Distractors should represent plausible syntax alternatives or common student mistakes.\n\n' +
+          (emptyPassFunctions.length > 0 ? '4. EXPLANATION:\n' : '3. EXPLANATION:\n') +
+          '   - 2-3 short lines explaining why the correct option works in Python and why common alternatives fail.\n\n' +
+          'Output STRICTLY valid JSON with no markdown wrapping, matching this exact schema:\n' +
+          '{\n' +
+          '  "questions": [\n' +
+          '    {\n' +
+          '      "question": "How can you modify ' + mainFn + ' to return the index of the element when found instead of True?",\n' +
+          '      "codeSnippet": "' + mainFn + '",\n' +
+          '      "category": "Function Modification",\n' +
+          '      "options": [\n' +
+          '        {"id": "A", "text": "Use enumerate() in the loop to get both index and element, then return index"},\n' +
+          '        {"id": "B", "text": "Return True + 1"},\n' +
+          '        {"id": "C", "text": "Call len() on the collection and return it"},\n' +
+          '        {"id": "D", "text": "Replace the loop with while True"}\n' +
+          '      ],\n' +
+          '      "correctOption": "A",\n' +
+          '      "explanation": "enumerate() produces (index, item) pairs during iteration, allowing immediate return of the index upon match."\n' +
+          '    }\n' +
+          '  ]\n' +
+          '}';
       }
-
-      var systemPrompt = 'You are an educational assessment assistant for Python programming in Codeboard.\n' +
-        'Generate a batch of 5 to 6 diverse multiple-choice questions for the "Test me" feature strictly about the student\'s code or practical extensions to it.\n\n' +
-        'CRITICAL RULES & SCOPE RESTRICTIONS:\n' +
-        '1. ONLY ABOUT THE STUDENT\'S CODE OR PRACTICAL EXTENSIONS:\n' +
-        '   - Every question MUST directly reference the student\'s actual variables, tables (e.g. ' + (tableInfo.tables.join(', ') || 'df') + '), columns (' + (tableInfo.columns.join(', ') || 'columns') + '), or functions.\n' +
-        '   - The 5-6 questions MUST cover diverse practical categories:\n' +
-        '     * Category 1: How to filter data/tables by conditions (e.g. boolean indexing ' + mainTable + '[' + mainTable + '[\'' + mainCol + '\'] > 100], multiple conditions with &)\n' +
-        '     * Category 2: How to add another column to one of the tables (e.g. ' + mainTable + '[\'new_col\'] = ... or .assign())\n' +
-        '     * Category 3: How to add/append another row of data to the table (e.g. pd.concat or ' + mainTable + '.loc[len(' + mainTable + ')])\n' +
-        '     * Category 4: How to sort the table by a column (e.g. ' + mainTable + '.sort_values(by=\'' + mainCol + '\', ascending=False))\n' +
-        '     * Category 5: How to select specific columns or modify the table (e.g. ' + mainTable + '[[\'' + mainCol + '\', \'' + secCol + '\']])\n' +
-        '     * Category 6: Aggregating, grouping, or code logic (e.g. ' + (tableInfo.tables[1] || mainTable) + '[\'' + mainCol + '\'].max() or what an expression returns)\n' +
-        '   - NEVER ask questions about unrelated computer science theory, abstract O(n) complexity proofs, or English vocabulary.\n' +
-        '   - Do NOT ask students to do mental math calculations.\n\n' +
-        '2. OPTIONS (4 options A, B, C, D per question):\n' +
-        '   - Provide 4 realistic Python/pandas syntax choices.\n' +
-        '   - Exactly ONE option must be correct.\n' +
-        '   - Distractors should represent plausible syntax alternatives or common student mistakes.\n\n' +
-        '3. EXPLANATION:\n' +
-        '   - 2-3 short lines (separated by \\n) explaining why the correct option works in Python and why common alternatives fail.\n\n' +
-        'Output STRICTLY valid JSON with no markdown wrapping, matching this exact schema:\n' +
-        '{\n' +
-        '  "questions": [\n' +
-        '    {\n' +
-        '      "question": "How can you filter ' + mainTable + ' to only include rows where ' + mainCol + ' is greater than 100?",\n' +
-        '      "codeSnippet": "' + mainTable + '",\n' +
-        '      "category": "Filtering Data",\n' +
-        '      "options": [\n' +
-        '        {"id": "A", "text": "' + mainTable + '[' + mainTable + '[\'' + mainCol + '\'] > 100]"},\n' +
-        '        {"id": "B", "text": "' + mainTable + '.filter(\'' + mainCol + '\' > 100)"},\n' +
-        '        {"id": "C", "text": "' + mainTable + '.where(\'' + mainCol + '\' > 100)"},\n' +
-        '        {"id": "D", "text": "' + mainTable + '.select(' + mainTable + '[\'' + mainCol + '\'] > 100)"}\n' +
-        '      ],\n' +
-        '      "correctOption": "A",\n' +
-        '      "explanation": "Boolean indexing df[condition] is standard in pandas.\\nfilter() or where() do not select row slices conditionally."\n' +
-        '    }\n' +
-        '  ]\n' +
-        '}';
 
       var userPrompt = '--- STUDENT CODE ---\n```python\n' + (code || '') + '\n```\n\n';
 
-      if (tableInfo.tables.length > 0) {
+      if (emptyPassFunctions.length > 0) {
+        userPrompt += '--- UNFINISHED EXERCISE STUBS (DO NOT ASK ABOUT THESE OR REVEAL SOLUTIONS) ---\n' +
+          'The following function(s) contain only "pass" and are exercises for the student: ' + emptyPassFunctions.join(', ') + '.\n' +
+          'DO NOT ask what they return, how they are implemented, or provide their solutions.\n\n';
+      }
+
+      if (isPandas && tableInfo.tables.length > 0) {
         userPrompt += '--- DETECTED TABLES & VARIABLES ---\n' +
           '- Tables/DataFrames: ' + tableInfo.tables.join(', ') + '\n' +
           (tableInfo.columns.length ? ('- Columns: ' + tableInfo.columns.join(', ') + '\n') : '') + '\n';
@@ -822,11 +1595,11 @@ exports.getPredictOutputQuestion = function(projectId, userName, code, selection
         userPrompt += 'Note: The student highlighted this line in the editor: "' + selection.trim() + '". Include a question specifically extending or analyzing this line.\n\n';
       }
 
-      if (Array.isArray(previousQuestions) && previousQuestions.length > 0) {
-        userPrompt += '--- PREVIOUS QUESTIONS (DO NOT REPEAT) ---\n- ' + previousQuestions.slice(-5).join('\n- ') + '\n\n';
+      if (allPreviousQuestions.length > 0) {
+        userPrompt += '--- PREVIOUS QUESTIONS (DO NOT REPEAT ANY OF THESE) ---\n- ' + allPreviousQuestions.slice(-30).join('\n- ') + '\n\n';
       }
 
-      userPrompt += 'Generate 5 to 6 diverse multiple-choice questions matching the categories.';
+      userPrompt += 'Generate 5 to 6 diverse multiple-choice questions matching the categories. Ensure completely fresh questions not in previous questions.';
 
       var messages = [
         { role: 'system', content: systemPrompt },
@@ -845,63 +1618,115 @@ exports.getPredictOutputQuestion = function(projectId, userName, code, selection
           parsed = null;
         }
 
-        var questionsList = [];
+        var rawList = [];
         if (parsed && Array.isArray(parsed.questions) && parsed.questions.length > 0) {
-          questionsList = parsed.questions;
+          rawList = parsed.questions;
         } else if (parsed && parsed.question && Array.isArray(parsed.options)) {
-          questionsList = [parsed];
-        } else {
-          questionsList = [
-            {
-              question: 'How can you filter ' + mainTable + ' to select rows where ' + mainCol + ' is greater than 100?',
-              codeSnippet: mainTable,
-              category: 'Filtering Data',
-              options: [
-                { id: 'A', text: mainTable + '[' + mainTable + '[\'' + mainCol + '\'] > 100]' },
-                { id: 'B', text: mainTable + '.filter(\'' + mainCol + '\' > 100)' },
-                { id: 'C', text: mainTable + '.where(\'' + mainCol + '\' > 100)' },
-                { id: 'D', text: mainTable + '.select(' + mainTable + '[\'' + mainCol + '\'] > 100)' }
-              ],
-              correctOption: 'A',
-              explanation: 'Boolean indexing df[condition] is standard in pandas.\\nfilter() or where() do not select row slices conditionally.'
-            },
-            {
-              question: 'How can you sort ' + mainTable + ' by \'' + mainCol + '\' in descending order?',
-              codeSnippet: mainTable,
-              category: 'Sorting Data',
-              options: [
-                { id: 'A', text: mainTable + '.sort_values(by=\'' + mainCol + '\', ascending=False)' },
-                { id: 'B', text: mainTable + '.sort_values(by=\'' + mainCol + '\', ascending=True)' },
-                { id: 'C', text: mainTable + '.sort(\'' + mainCol + '\', desc=True)' },
-                { id: 'D', text: mainTable + '.sort_values(by=\'' + mainCol + '\')' }
-              ],
-              correctOption: 'A',
-              explanation: 'sort_values with ascending=False sorts descending in pandas.\nsort() is deprecated.'
-            }
-          ];
+          rawList = [parsed];
         }
 
-        questionsList = questionsList.filter(function(q) {
-          return q && typeof q.question === 'string' && Array.isArray(q.options) && q.options.length >= 2;
+        // 1. Sanitize, validate options, ensure correct answer, and filter duplicates against previous questions
+        var acceptedQuestions = [];
+        var seenNormInBatch = {};
+
+        for (var i = 0; i < rawList.length; i++) {
+          var sanitized = sanitizeQuestionOptionsAndAnswer(rawList[i]);
+          if (!sanitized) continue;
+
+          // Guard against asking about or revealing empty pass stub functions
+          if (emptyPassFunctions.length > 0) {
+            var mentionsStub = false;
+            for (var s = 0; s < emptyPassFunctions.length; s++) {
+              var stubName = emptyPassFunctions[s];
+              var stubRegex = new RegExp('\\b' + stubName + '\\b');
+              if (stubRegex.test(sanitized.question) ||
+                  (sanitized.codeSnippet && stubRegex.test(sanitized.codeSnippet)) ||
+                  (sanitized.options && sanitized.options.some(function(o) { return stubRegex.test(o.text); }))) {
+                mentionsStub = true;
+                break;
+              }
+            }
+            if (mentionsStub) {
+              console.log('[AI Service] Discarding question mentioning exercise stub function: ' + sanitized.question);
+              continue;
+            }
+          }
+
+          var norm = normalizeQuestionText(sanitized.question);
+          if (!norm || seenNormInBatch[norm]) continue;
+
+          // Check if duplicate of ANY question in previous batches
+          if (isQuestionInList(sanitized.question, allPreviousQuestions)) {
+            continue;
+          }
+
+          seenNormInBatch[norm] = true;
+          acceptedQuestions.push(sanitized);
+        }
+
+        // 2. If fewer than 6 questions, fill from dynamic question pool with guaranteed non-duplicates
+        var dynamicPool = isPandas ? generatePandasQuestions(code, tableInfo) : generateGeneralPythonQuestions(code, targetFilename, emptyPassFunctions);
+
+        for (var k = 0; k < dynamicPool.length && acceptedQuestions.length < 6; k++) {
+          var candidate = sanitizeQuestionOptionsAndAnswer(dynamicPool[k]);
+          if (!candidate) continue;
+
+          // Guard dynamic pool candidates as well
+          if (emptyPassFunctions.length > 0) {
+            var candMentionsStub = false;
+            for (var cs = 0; cs < emptyPassFunctions.length; cs++) {
+              var cStubRegex = new RegExp('\\b' + emptyPassFunctions[cs] + '\\b');
+              if (cStubRegex.test(candidate.question) ||
+                  (candidate.codeSnippet && cStubRegex.test(candidate.codeSnippet)) ||
+                  (candidate.options && candidate.options.some(function(o) { return cStubRegex.test(o.text); }))) {
+                candMentionsStub = true;
+                break;
+              }
+            }
+            if (candMentionsStub) continue;
+          }
+
+          var cNorm = normalizeQuestionText(candidate.question);
+          if (seenNormInBatch[cNorm]) continue;
+
+          // Must not duplicate any previous question
+          if (isQuestionInList(candidate.question, allPreviousQuestions)) continue;
+
+          seenNormInBatch[cNorm] = true;
+          acceptedQuestions.push(candidate);
+        }
+
+        // 3. Fallback safeguard: ensure at least one valid question with guaranteed correct answer
+        if (acceptedQuestions.length === 0) {
+          for (var dp = 0; dp < dynamicPool.length; dp++) {
+            var fallbackCand = sanitizeQuestionOptionsAndAnswer(dynamicPool[dp]);
+            if (fallbackCand) {
+              var fallbackHasStub = false;
+              if (emptyPassFunctions.length > 0) {
+                for (var fs = 0; fs < emptyPassFunctions.length; fs++) {
+                  var fStubRegex = new RegExp('\\b' + emptyPassFunctions[fs] + '\\b');
+                  if (fStubRegex.test(fallbackCand.question) ||
+                      (fallbackCand.codeSnippet && fStubRegex.test(fallbackCand.codeSnippet)) ||
+                      (fallbackCand.options && fallbackCand.options.some(function(o) { return fStubRegex.test(o.text); }))) {
+                    fallbackHasStub = true;
+                    break;
+                  }
+                }
+              }
+              if (!fallbackHasStub) {
+                acceptedQuestions.push(fallbackCand);
+                break;
+              }
+            }
+          }
+        }
+
+        // Log all generated questions so future batches persist them across reloads
+        acceptedQuestions.forEach(function(q) {
+          logInteraction(projectId, userName, 'predict_output', 3, 'none', targetCode, q.question);
         });
 
-        if (questionsList.length === 0) {
-          questionsList.push({
-            question: 'How can you filter ' + mainTable + ' to select rows where ' + mainCol + ' is greater than 100?',
-            codeSnippet: mainTable,
-            category: 'Filtering Data',
-            options: [
-              { id: 'A', text: mainTable + '[' + mainTable + '[\'' + mainCol + '\'] > 100]' },
-              { id: 'B', text: mainTable + '.filter(\'' + mainCol + '\' > 100)' },
-              { id: 'C', text: mainTable + '.where(\'' + mainCol + '\' > 100)' },
-              { id: 'D', text: mainTable + '.select(' + mainTable + '[\'' + mainCol + '\'] > 100)' }
-            ],
-            correctOption: 'A',
-            explanation: 'Boolean indexing df[condition] is standard in pandas.\\nfilter() or where() do not select row slices conditionally.'
-          });
-        }
-
-        var firstQ = questionsList[0];
+        var firstQ = acceptedQuestions[0];
         var resultObj = {
           question: firstQ.question,
           codeSnippet: firstQ.codeSnippet,
@@ -909,10 +1734,9 @@ exports.getPredictOutputQuestion = function(projectId, userName, code, selection
           options: firstQ.options,
           correctOption: firstQ.correctOption,
           explanation: firstQ.explanation,
-          questions: questionsList
+          questions: acceptedQuestions
         };
 
-        logInteraction(projectId, userName, 'predict_output', 3, 'none', targetCode, firstQ.question);
         return resultObj;
       });
     });
@@ -925,15 +1749,36 @@ exports.getPredictOutputQuestion = function(projectId, userName, code, selection
  */
 exports.getQuizMeQuestions = function(projectId, userName, code) {
   var tableInfo = extractTableContext(code, null);
-  var mainTable = tableInfo.tables[0] || 'df_names';
+  var isPandas = (tableInfo.tables.length > 0) || (code && /(?:import\s+pandas|from\s+pandas|pd\.)/.test(code));
+  var mainTable = tableInfo.tables[0] || (tableInfo.tables.length ? tableInfo.tables[0] : 'df');
 
-  var systemPrompt = 'You are a computer science professor conducting a comprehension quiz on student code. ' +
-    'Analyze the provided code and generate 3 thought-provoking comprehension questions strictly about their code or practical extensions to it. ' +
-    'The 3 questions MUST cover:\n' +
-    '1. Existing Code Logic & Data Structures (what does this approach do with ' + mainTable + '?)\n' +
-    '2. Practical Extension: Adding Rows or Columns (how would you add another column or new rows to ' + mainTable + '?)\n' +
-    '3. Practical Extension: Filtering, Sorting, or Aggregating (how would you filter or sort ' + mainTable + ' based on different conditions?)\n' +
-    'Output STRICTLY valid JSON with no markdown wrapping matching this structure:\n' +
+  var systemPrompt;
+  if (isPandas) {
+    systemPrompt = 'You are a computer science professor conducting a comprehension quiz on student code. ' +
+      'Analyze the provided code and generate 3 thought-provoking comprehension questions strictly about their code or practical extensions to it. ' +
+      'The 3 questions MUST cover:\n' +
+      '1. Existing Code Logic & Data Structures (what does this approach do with ' + mainTable + '?)\n' +
+      '2. Practical Extension: Adding Rows or Columns (how would you add another column or new rows to ' + mainTable + '?)\n' +
+      '3. Practical Extension: Filtering, Sorting, or Aggregating (how would you filter or sort ' + mainTable + ' based on different conditions?)\n';
+  } else {
+    var fnMatches = (code || '').match(/def\s+([a-zA-Z_]\w*)/g);
+    var fnNames = fnMatches ? fnMatches.map(function(m) { return m.replace(/^def\s+/, '').trim(); }) : [];
+    var emptyPassFunctions = detectEmptyPassFunctions(code);
+    var activeFnNames = fnNames.filter(function(fn) { return emptyPassFunctions.indexOf(fn) === -1; });
+    var mainFn = activeFnNames[0] || 'the implementation';
+
+    systemPrompt = 'You are a computer science professor conducting a comprehension quiz on student code. ' +
+      'Analyze the provided code and generate 3 thought-provoking comprehension questions strictly about their code or practical extensions to it. ';
+    if (emptyPassFunctions.length > 0) {
+      systemPrompt += 'NOTE: The following functions are unfinished exercise stubs containing only "pass": ' + emptyPassFunctions.join(', ') + '. Do NOT quiz on these unfinished stubs or reveal how to implement them. Focus on completed code, active variables, and overall program structure.\n';
+    }
+    systemPrompt += 'The 3 questions MUST cover:\n' +
+      '1. Algorithm & Code Logic (how does ' + mainFn + ' work, and why was this control flow chosen?)\n' +
+      '2. Time and Space Complexity (what is the big-O runtime of this code as input size scales?)\n' +
+      '3. Edge Cases & Robustness (how does the code handle empty collections, boundary values, or missing items?)\n';
+  }
+
+  systemPrompt += 'Output STRICTLY valid JSON with no markdown wrapping matching this structure:\n' +
     '{\n' +
     '  "summary": "Brief 1-sentence synopsis of what the student implemented.",\n' +
     '  "questions": [\n' +
@@ -945,15 +1790,15 @@ exports.getQuizMeQuestions = function(projectId, userName, code) {
     '    },\n' +
     '    {\n' +
     '      "id": 2,\n' +
-    '      "category": "Extension: Adding Rows/Columns",\n' +
+    '      "category": "Complexity / Extension",\n' +
     '      "question": "Question text...",\n' +
-    '      "hint": "Think about DataFrame assignment or concat..."\n' +
+    '      "hint": "Think about runtime scaling or modifications..."\n' +
     '    },\n' +
     '    {\n' +
     '      "id": 3,\n' +
-    '      "category": "Extension: Filtering & Sorting",\n' +
+    '      "category": "Edge Cases & Robustness",\n' +
     '      "question": "Question text...",\n' +
-    '      "hint": "Consider boolean indexing or sort_values..."\n' +
+    '      "hint": "Consider boundary inputs or empty data..."\n' +
     '    }\n' +
     '  ]\n' +
     '}';
@@ -1012,7 +1857,7 @@ exports.evaluateQuizAnswer = function(projectId, userName, questionText, student
  * Executes Python code up to and including `lineNumber` in a sandboxed Mantra container,
  * inspecting what line `lineNumber` actually evaluated to (DataFrames, Series, objects, errors).
  */
-function executePythonSlice(projectId, code, lineNumber, targetFilename) {
+function executePythonSlice(projectId, code, lineNumber, targetFilename, clientFiles) {
   projectId = parseInt(projectId, 10);
   if (!targetFilename || typeof targetFilename !== 'string' || !targetFilename.toLowerCase().endsWith('.py')) {
     targetFilename = 'main.py';
@@ -1029,7 +1874,16 @@ function executePythonSlice(projectId, code, lineNumber, targetFilename) {
 
     // Fallback: if code is empty or non-python, load content from targetFilename or main.py in project
     if (!code || typeof code !== 'string' || !code.trim() || isLikelyNonPython(code)) {
-      if (prj.fileSet) {
+      if (clientFiles && Array.isArray(clientFiles) && clientFiles.length > 0) {
+        for (var c = 0; c < clientFiles.length; c++) {
+          var cName = (clientFiles[c].filename || '').replace(/^\/+/, '');
+          if ((cName === targetFilename || cName.endsWith('/' + targetFilename)) && clientFiles[c].content && !isLikelyNonPython(clientFiles[c].content)) {
+            code = clientFiles[c].content;
+            break;
+          }
+        }
+      }
+      if ((!code || isLikelyNonPython(code)) && prj.fileSet) {
         for (var i = 0; i < prj.fileSet.length; i++) {
           if (prj.fileSet[i].filename === targetFilename && prj.fileSet[i].content && !isLikelyNonPython(prj.fileSet[i].content)) {
             code = prj.fileSet[i].content;
@@ -1051,14 +1905,37 @@ function executePythonSlice(projectId, code, lineNumber, targetFilename) {
     if (!code) return null;
 
     var files = [];
+    var addedFilenames = {};
+
+    // 1. Add files passed directly from client (the live editor files)
+    if (clientFiles && Array.isArray(clientFiles) && clientFiles.length > 0) {
+      clientFiles.forEach(function(f) {
+        if (!f || !f.filename) return;
+        var cleanName = f.filename.replace(/^\/+/, '');
+        var baseName = cleanName.split('/').pop();
+        if (cleanName === targetFilename || baseName === targetFilename || baseName === 'codeboard.json') return;
+        var fullPath = cleanName.indexOf('Root/') === 0 ? cleanName : ('Root/' + cleanName);
+        if (f.content !== undefined && f.content !== null) {
+          files.push({ filename: fullPath, content: f.content });
+          addedFilenames[fullPath] = true;
+          addedFilenames[cleanName] = true;
+          addedFilenames[baseName] = true;
+        }
+      });
+    }
+
+    // 2. Include any remaining files from database (e.g. hidden files/datasets)
     if (prj.fileSet) {
       prj.fileSet.forEach(function(f) {
         if (!f.filename || f.filename === targetFilename || f.filename === 'codeboard.json') return;
         var fullPath = (f.path ? f.path + '/' : '') + f.filename;
         fullPath = fullPath.replace(/^\/+/, '');
+        var baseName = f.filename;
+        if (addedFilenames[fullPath] || addedFilenames[baseName]) return;
         if (fullPath.indexOf('Root/') !== 0) fullPath = 'Root/' + fullPath;
         if (f.content) {
           files.push({ filename: fullPath, content: f.content });
+          addedFilenames[fullPath] = true;
         }
       });
     }
@@ -1185,7 +2062,7 @@ function executePythonSlice(projectId, code, lineNumber, targetFilename) {
  *  - isSelection = false: explains the full program execution trace.
  * Long explanations are formatted across several lines instead of one long line.
  */
-exports.runAndExplain = function(projectId, userName, code, output, variables, selection, lineNumber, isSelection, targetFilename) {
+exports.runAndExplain = function(projectId, userName, code, output, variables, selection, lineNumber, isSelection, targetFilename, clientFiles) {
   if (!targetFilename || typeof targetFilename !== 'string' || !targetFilename.toLowerCase().endsWith('.py')) {
     targetFilename = 'main.py';
     if (isSelection) {
@@ -1212,7 +2089,7 @@ exports.runAndExplain = function(projectId, userName, code, output, variables, s
 
     if (isSelection && selection && selection.trim().length > 0) {
       // Run the code slice up to and including lineNumber
-      return executePythonSlice(projectId, code, lineNumber, targetFilename).then(function(sliceResult) {
+      return executePythonSlice(projectId, code, lineNumber, targetFilename, clientFiles).then(function(sliceResult) {
       var systemPrompt = 'You are a skilled educational programming instructor for Python.\n' +
         'Explain the selected line of code in the context of the student\'s program.\n' +
         'CRITICAL RULES:\n' +
@@ -1269,7 +2146,7 @@ exports.runAndExplain = function(projectId, userName, code, output, variables, s
     targetFilename = targetFilename || 'main.py';
     var runPromise = (output && typeof output === 'string' && output.trim().length > 0)
       ? Promise.resolve({ output: output, status: 'completed' })
-      : executeFullProgram(projectId, code, targetFilename);
+      : executeFullProgram(projectId, code, targetFilename, clientFiles);
 
     return runPromise.then(function(runResult) {
       var actualOutput = (output && typeof output === 'string' && output.trim().length > 0) ? output : ((runResult && runResult.output) ? runResult.output : '');

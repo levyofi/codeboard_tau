@@ -294,6 +294,32 @@ app.config(['$routeProvider', '$locationProvider', function ($routeProvider, $lo
         templateUrl: 'partials/supportLtiDebug',
         controller: 'SupportCtrl'
       })
+      .when('/legal', {
+        redirectTo: '/legal/terms'
+      })
+      .when('/legal/', {
+        redirectTo: '/legal/terms'
+      })
+      .when('/legal/:docId', {
+        templateUrl: 'partials/legal',
+        controller: 'LegalCtrl'
+      })
+      .when('/legal/:docId/', {
+        templateUrl: 'partials/legal',
+        controller: 'LegalCtrl'
+      })
+      .when('/terms', {
+        redirectTo: '/legal/terms'
+      })
+      .when('/privacy', {
+        redirectTo: '/legal/privacy'
+      })
+      .when('/acceptableuse', {
+        redirectTo: '/legal/acceptableuse'
+      })
+      .when('/acceptable-use', {
+        redirectTo: '/legal/acceptableuse'
+      })
       .when('/404', {
         templateUrl: 'partials/404'
       })

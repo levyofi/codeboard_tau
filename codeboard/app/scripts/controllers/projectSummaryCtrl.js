@@ -25,4 +25,13 @@ angular.module('codeboardApp')
           );
       };
 
+      /**
+       * Checks if the current user is teaching staff (Owner or TA).
+       */
+      $scope.isCurrentUserProjectStaff = function() {
+        if (!UserSrv.isAuthenticated()) return false;
+        if (projectSummaryData.isStaff) return true;
+        return $scope.isCurrentUserProjectOwner();
+      };
+
     }]);

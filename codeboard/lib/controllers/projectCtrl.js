@@ -244,7 +244,19 @@ var getProjectSummary = function (req, res) {
 
       // because of find all the result shouldn't be null but rather an array of length 0
       if(result !== null && result.length > 0) {
-        res.json(200, result[0]); // return the first element in the array
+        var prjData = result[0].toJSON();
+        var username = req.user ? req.user.username : null;
+        if (!username) {
+          return res.json(200, prjData);
+        }
+        return projectSrv.isProjectStaff(projectId, username)
+          .then(function(isStaff) {
+            prjData.isStaff = isStaff;
+            res.json(200, prjData);
+          })
+          .catch(function() {
+            res.json(200, prjData);
+          });
       }
       else {
         res.json(404, {msg: 'Project not found.'});
@@ -310,23 +322,28 @@ var getLimitedProject = function (req, res) {
 
   // if project id doesn't exist, show 404
   db.Project
-    .findAll( // Note: I use findAll here because find has a bug and creates an invalid SQL query. It's the combination of "include, where, as" that causes the trouble.
+    .findAll(
     {
       where: {id: projectId},
       attributes: ['projectname', 'language', 'description', 'lastUId', 'isSubmissionAllowed'],
       include: [
-        {model: db.File, as: 'fileSet', where: {isHidden: false}}
+        {model: db.File, as: 'fileSet'}
       ]
     }
   )
     .then(function (prj) {
-      if (prj === null || prj.length==0)
+      if (prj === null || prj.length == 0)
         res.send(404, {message: 'The project does not exist.'});
       else {
 
         /* logging */
         logSrv.addPageLog(logSrv.events.openLimitedProjectEvent(req));
         /* end of logging */
+
+        // filter out files that are hidden OR whose ancestor folders are hidden
+        var partition = projectSrv.partitionFilesByVisibility(prj[0].fileSet);
+        prj[0].fileSet = partition.visible;
+        prj[0].dataValues.fileSet = partition.visible;
 
         // set the role of the user
         prj[0].dataValues.userRole = 'user';
@@ -776,6 +793,26 @@ var _injectDebugWatch = function(data) {
           // ignore json parse error
         }
       }
+    }
+  }
+
+  // Ensure origMain always strictly resolves to main.py, never to a test file
+  var origMainClean = origMain.replace(/^[./]+/, '').toLowerCase();
+  if (!origMainClean.endsWith('main.py') || origMainClean.indexOf('test') !== -1) {
+    // Search data.files for the actual main.py
+    var foundMain = null;
+    for (var m = 0; m < data.files.length; m++) {
+      var mfn = data.files[m].filename || '';
+      var mfnLower = mfn.toLowerCase();
+      if (mfnLower.indexOf('test') === -1 && (mfnLower.endsWith('/main.py') || mfnLower === 'main.py')) {
+        foundMain = mfn;
+        break;
+      }
+    }
+    if (foundMain) {
+      origMain = (foundMain.indexOf('./') === 0) ? foundMain : ('./' + foundMain);
+    } else {
+      origMain = './Root/src/main.py';
     }
   }
 

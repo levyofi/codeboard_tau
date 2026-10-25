@@ -11,6 +11,7 @@ import types
 import traceback
 import runpy
 import base64
+import ast
 
 
 class CoboJsonEncoder(json.JSONEncoder):
@@ -175,6 +176,186 @@ def inspect_variable(name, val):
         }
 
 
+def extract_main_defined_names(main_path):
+    """
+    Extracts all variable, function, and class names explicitly defined or assigned in main.py.
+    This guarantees that variables from hidden test files, test fixtures, or testing frameworks
+    are strictly excluded from the watch.
+    """
+    defined_names = set()
+    try:
+        if not os.path.isfile(main_path):
+            return defined_names
+        with open(main_path, 'r', encoding='utf-8', errors='ignore') as f:
+            code_content = f.read()
+        tree = ast.parse(code_content, filename=main_path)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Assign):
+                for target in node.targets:
+                    for t in ast.walk(target):
+                        if isinstance(t, ast.Name):
+                            defined_names.add(t.id)
+            elif isinstance(node, (ast.AugAssign, ast.AnnAssign)):
+                if isinstance(node.target, ast.Name):
+                    defined_names.add(node.target.id)
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                defined_names.add(node.name)
+                all_args = getattr(node.args, 'posonlyargs', []) + node.args.args + getattr(node.args, 'kwonlyargs', [])
+                for arg in all_args:
+                    if hasattr(arg, 'arg'):
+                        defined_names.add(arg.arg)
+                if node.args.vararg and hasattr(node.args.vararg, 'arg'):
+                    defined_names.add(node.args.vararg.arg)
+                if node.args.kwarg and hasattr(node.args.kwarg, 'arg'):
+                    defined_names.add(node.args.kwarg.arg)
+            elif isinstance(node, ast.ClassDef):
+                defined_names.add(node.name)
+            elif isinstance(node, ast.Lambda):
+                all_args = getattr(node.args, 'posonlyargs', []) + node.args.args + getattr(node.args, 'kwonlyargs', [])
+                for arg in all_args:
+                    if hasattr(arg, 'arg'):
+                        defined_names.add(arg.arg)
+                if node.args.vararg and hasattr(node.args.vararg, 'arg'):
+                    defined_names.add(node.args.vararg.arg)
+                if node.args.kwarg and hasattr(node.args.kwarg, 'arg'):
+                    defined_names.add(node.args.kwarg.arg)
+            elif isinstance(node, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+                for gen in node.generators:
+                    for t in ast.walk(gen.target):
+                        if isinstance(t, ast.Name):
+                            defined_names.add(t.id)
+            elif isinstance(node, ast.ExceptHandler):
+                if node.name and isinstance(node.name, str):
+                    defined_names.add(node.name)
+            elif isinstance(node, ast.For):
+                for t in ast.walk(node.target):
+                    if isinstance(t, ast.Name):
+                        defined_names.add(t.id)
+            elif isinstance(node, ast.With):
+                for item in node.items:
+                    if item.optional_vars:
+                        for t in ast.walk(item.optional_vars):
+                            if isinstance(t, ast.Name):
+                                defined_names.add(t.id)
+            elif isinstance(node, ast.Global):
+                for n in node.names:
+                    defined_names.add(n)
+            elif hasattr(ast, 'NamedExpr') and isinstance(node, ast.NamedExpr):
+                if isinstance(node.target, ast.Name):
+                    defined_names.add(node.target.id)
+            elif isinstance(node, ast.ImportFrom):
+                mod = (node.module or '').lower()
+                if not any(t in mod for t in ('test', 'unittest')):
+                    for alias in node.names:
+                        if not any(t in alias.name.lower() for t in ('test', 'unittest')):
+                            defined_names.add(alias.asname or alias.name)
+            elif isinstance(node, ast.Import):
+                for alias in node.names:
+                    if not any(t in alias.name.lower() for t in ('test', 'unittest')):
+                        defined_names.add(alias.asname or alias.name)
+    except Exception:
+        pass
+    return defined_names
+
+
+def is_test_related(var_name, var_val, target_path):
+    """
+    Returns True if the variable originates from testing code, unittest framework,
+    or any file other than main.py.
+    """
+    # 1. Unittest framework types, suites, results and test runners
+    try:
+        import unittest
+        if isinstance(var_val, type) and issubclass(var_val, (unittest.TestCase, unittest.TestSuite)):
+            return True
+        if isinstance(var_val, (unittest.TestCase, unittest.TestSuite, unittest.TestResult, unittest.TestLoader)):
+            return True
+    except Exception:
+        pass
+
+    # 2. Check function / code object origin
+    if hasattr(var_val, '__code__'):
+        co_fn = getattr(var_val.__code__, 'co_filename', '')
+        if co_fn:
+            co_fn_clean = co_fn.replace('\\', '/').lower()
+            if any(t in co_fn_clean for t in ('/testsubmission/', '/test/', '/tests/', 'subtest.py', 'test.py', '_test.py')):
+                return True
+            if os.path.basename(co_fn) != 'main.py' and os.path.abspath(co_fn) != os.path.abspath(target_path):
+                return True
+
+    # 3. Check class origin
+    if isinstance(var_val, type):
+        mod = getattr(var_val, '__module__', '')
+        if mod and ('unittest' in mod or 'test' in mod.lower()):
+            return True
+        try:
+            import inspect
+            class_file = inspect.getfile(var_val)
+            if class_file:
+                cfile_clean = class_file.replace('\\', '/').lower()
+                if any(t in cfile_clean for t in ('/testsubmission/', '/test/', '/tests/', 'subtest.py', 'test.py', '_test.py')):
+                    return True
+                if os.path.basename(class_file) != 'main.py' and os.path.abspath(class_file) != os.path.abspath(target_path):
+                    return True
+        except Exception:
+            pass
+
+    # 4. Check naming conventions for test classes and objects
+    v_lower = var_name.lower()
+    if v_lower in ('subtest', 'testsubmission') or v_lower.startswith('test_') or v_lower.endswith('_test'):
+        mod = getattr(type(var_val), '__module__', '')
+        if 'test' in mod.lower() or 'unittest' in mod:
+            return True
+
+    return False
+
+
+def resolve_main_target(script_dir, project_dir):
+    """
+    Strictly resolves the target path to main.py, prioritizing Root/src/main.py,
+    Root/main.py, or any non-test main.py in the workspace.
+    Guarantees that test files are never targeted for execution.
+    """
+    target_file = 'main.py'
+    cobo_json_path = os.path.join(script_dir, 'codeboard.json')
+    if os.path.exists(cobo_json_path):
+        try:
+            with open(cobo_json_path, 'r', encoding='utf-8') as f:
+                cfg = json.load(f)
+                target_file = cfg.get('TargetFileForRunning') or cfg.get('MainFileForRunning') or 'main.py'
+        except Exception:
+            pass
+
+    target_clean = target_file.replace('./Root/', '').replace('Root/', '').lstrip('./')
+
+    candidate_paths = []
+    if target_clean.endswith('main.py') and not any(t in target_clean.lower() for t in ('testsubmission', 'test/')):
+        candidate_paths.append(os.path.join(script_dir, target_clean))
+        candidate_paths.append(os.path.join(project_dir, target_clean))
+
+    candidate_paths.extend([
+        os.path.join(script_dir, 'src', 'main.py'),
+        os.path.join(script_dir, 'main.py'),
+        os.path.join(project_dir, 'Root', 'src', 'main.py'),
+        os.path.join(project_dir, 'Root', 'main.py'),
+        os.path.join(project_dir, 'src', 'main.py'),
+        os.path.join(project_dir, 'main.py')
+    ])
+
+    for cand in candidate_paths:
+        if cand and os.path.isfile(cand) and os.path.basename(cand) == 'main.py':
+            return os.path.abspath(cand)
+
+    for root_dir in (script_dir, project_dir):
+        if os.path.isdir(root_dir):
+            for root, dirs, files in os.walk(root_dir):
+                dirs[:] = [d for d in dirs if not any(t in d.lower() for t in ('test', '__pycache__', '.git'))]
+                if 'main.py' in files:
+                    return os.path.abspath(os.path.join(root, 'main.py'))
+
+    return os.path.abspath(os.path.join(script_dir, 'main.py'))
+
+
 def setup_cobo_environment(script_dir, project_dir):
     import builtins
     orig_open = builtins.open
@@ -231,22 +412,8 @@ def main():
     # Setup flexible file opening and write redirect
     setup_cobo_environment(script_dir, project_dir)
 
-    # Determine target file to run
-    target_file = 'main.py'
-    cobo_json_path = os.path.join(script_dir, 'codeboard.json')
-    if os.path.exists(cobo_json_path):
-        try:
-            with open(cobo_json_path, 'r') as f:
-                cfg = json.load(f)
-                target_file = cfg.get('TargetFileForRunning') or cfg.get('MainFileForRunning') or 'main.py'
-        except Exception:
-            pass
-
-    # Normalize target filename
-    target_clean = target_file.replace('./Root/', '').replace('Root/', '').lstrip('./')
-    target_path = os.path.join(script_dir, target_clean)
-    if not os.path.exists(target_path):
-        target_path = os.path.join(script_dir, 'main.py')
+    # Strictly resolve target file to main.py
+    target_path = resolve_main_target(script_dir, project_dir)
 
     # Execute user code
     captured_scope = {}
@@ -267,37 +434,36 @@ def main():
             }
             traceback.print_exc(file=sys.stderr)
             sys.stderr.flush()
-            # Search traceback for the user script frame
+            # Search traceback strictly for the main.py script frame
             tb = e.__traceback__
             target_frame = None
             curr = tb
             while curr:
                 co_file = curr.tb_frame.f_code.co_filename
-                if os.path.abspath(co_file) == os.path.abspath(target_path) or os.path.basename(co_file) == os.path.basename(target_path):
+                if os.path.abspath(co_file) == os.path.abspath(target_path) or os.path.basename(co_file) == 'main.py':
                     target_frame = curr.tb_frame
                 curr = curr.tb_next
             if target_frame:
                 crash_vars = dict(target_frame.f_globals)
                 crash_vars.update(target_frame.f_locals)
                 captured_scope = crash_vars
-            elif tb:
-                last_tb = tb
-                while last_tb.tb_next:
-                    last_tb = last_tb.tb_next
-                crash_vars = dict(last_tb.tb_frame.f_globals)
-                crash_vars.update(last_tb.tb_frame.f_locals)
-                captured_scope = crash_vars
+            else:
+                captured_scope = {}
+
+    # Extract names defined explicitly in main.py
+    main_defined_names = extract_main_defined_names(target_path)
 
     # Filter and inspect variables
     variables = []
     IGNORE_EXACT = {
         '__name__', '__doc__', '__package__', '__loader__', '__spec__',
         '__annotations__', '__builtins__', '__file__', '__cached__',
-        'sys', 'os', 'json', 'types', 'traceback', 'runpy',
+        'sys', 'os', 'json', 'types', 'traceback', 'runpy', 'ast',
         'CoboJsonEncoder', 'inspect_variable', 'main', 'target_path',
         'target_file', 'target_clean', 'cobo_json_path', 'script_dir',
         'project_dir', 'setup_cobo_environment', 'cobo_open', 'orig_open',
-        'had_error', 'error_info'
+        'extract_main_defined_names', 'is_test_related', 'resolve_main_target',
+        'main_defined_names', 'had_error', 'error_info'
     }
 
     for var_name, var_val in captured_scope.items():
@@ -306,6 +472,12 @@ def main():
         if isinstance(var_val, types.ModuleType):
             continue
         if isinstance(var_val, types.FunctionType) and var_val.__code__.co_filename == __file__:
+            continue
+        # Exclude any variable originating from testing code or unittest framework
+        if is_test_related(var_name, var_val, target_path):
+            continue
+        # If main.py AST definitions are available, include only variables defined in main.py
+        if main_defined_names and var_name not in main_defined_names:
             continue
 
         var_info = inspect_variable(var_name, var_val)

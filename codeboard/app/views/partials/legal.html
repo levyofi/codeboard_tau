@@ -1,0 +1,67 @@
+<div ng-include="'partials/navbar.html'"></div>
+
+<div class="container" style="margin-top: 40px">
+  <div class="row">
+
+
+    <div class="col-md-3">
+
+      <div class="panel panel-default">
+        <div class="panel-heading">
+          <a href="/legal/terms"><b>Terms and Conditions</b></a>
+        </div>
+        <div class="panel-body">
+          <ul class="list-unstyled">
+            <li><a href="/legal/terms">Overview</a></li>
+            <li><a href="/legal/terms#usebychildren" ng-click="gotoAnchor('usebychildren')">Use by Children</a></li>
+            <li><a href="/legal/terms#yourcontent" ng-click="gotoAnchor('yourcontent')">Your Content</a></li>
+            <li><a href="/legal/terms#aitutor" ng-click="gotoAnchor('aitutor')">AI Tutor</a></li>
+            <li><a href="/legal/terms#termination" ng-click="gotoAnchor('termination')">Modification &amp; Termination</a></li>
+            <li><a href="/legal/terms#links" ng-click="gotoAnchor('links')">Third Party Links</a></li>
+            <li><a href="/legal/terms#warranty" ng-click="gotoAnchor('warranty')">Indemnification &amp; Warranty</a></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="panel panel-default">
+        <div class="panel-heading">
+          <a href="/legal/privacy"><b>Privacy Policy</b></a>
+        </div>
+        <div class="panel-body">
+          <ul class="list-unstyled">
+            <li><a href="/legal/privacy">Overview</a></li>
+            <li><a href="/legal/privacy#userinfo" ng-click="gotoAnchor('userinfo')">Information by Users</a></li>
+            <li><a href="/legal/privacy#autocollection" ng-click="gotoAnchor('autocollection')">Automatic Collection</a></li>
+            <li><a href="/legal/privacy#aicollection" ng-click="gotoAnchor('aicollection')">AI &amp; Data Privacy</a></li>
+            <li><a href="/legal/privacy#analytics" ng-click="gotoAnchor('analytics')">Third-party Analytics</a></li>
+            <li><a href="/legal/privacy#backups" ng-click="gotoAnchor('backups')">Information in Backups</a></li>
+            <li><a href="/legal/privacy#cookies" ng-click="gotoAnchor('cookies')">Cookies</a></li>
+            <li><a href="/legal/privacy#donottrack" ng-click="gotoAnchor('donottrack')">Do Not Track</a></li>
+            <li><a href="/legal/privacy#accountdeletion" ng-click="gotoAnchor('accountdeletion')">Account Deletion</a></li>
+            <li><a href="/legal/privacy#changeownership" ng-click="gotoAnchor('changeownership')">Change in Ownership</a></li>
+            <li><a href="/legal/privacy#transfer" ng-click="gotoAnchor('transfer')">International Transfer</a></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="panel panel-default">
+        <div class="panel-heading">
+          <a href="/legal/acceptableuse"><b>Acceptable Use Policy</b></a>
+        </div>
+        <div class="panel-body">
+          <ul class="list-unstyled">
+            <li><a href="/legal/acceptableuse">Overview</a></li>
+            <li><a href="/legal/acceptableuse#disruption" ng-click="gotoAnchor('disruption')">Service Disruption</a></li>
+            <li><a href="/legal/acceptableuse#misuse" ng-click="gotoAnchor('misuse')">Service Misuse</a></li>
+            <li><a href="/legal/acceptableuse#contentstandards" ng-click="gotoAnchor('contentstandards')">Content Standards</a></li>
+          </ul>
+        </div>
+      </div>
+
+    </div>
+    <div class="col-md-9">
+      <div ng-include="getUrlOfPartial()" autoscroll="true"></div>
+    </div>
+  </div>
+
+</div>

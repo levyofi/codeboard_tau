@@ -1,12 +1,14 @@
 'use strict';
 
 var path = require('path');
+var url = require('url');
 
 /**
  * Send partial, or 404 if it doesn't exist
  */
 exports.partials = function(req, res) {
-  var stripped = req.url.split('.')[0];
+  var pathname = url.parse(req.url).pathname || '';
+  var stripped = pathname.replace(/\.[^/.]+$/, '');
   var requestedView = path.join('./', stripped);
   res.render(requestedView, function(err, html) {
     if(err) {

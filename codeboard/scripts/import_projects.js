@@ -62,7 +62,7 @@ db.sequelize.sync().then(function() {
   console.log('Created or updated: ' + result.createdOrUpdated);
   console.log('--------------------------------------------------');
   result.results.forEach(function(r) {
-    console.log('ID: ' + r.id + ' | Name: ' + r.name + ' | Files: ' + r.fileCount + ' | Status: ' + r.status);
+    console.log('ID: ' + r.id + ' | Name: ' + r.name + ' | Language: ' + (r.language || 'N/A') + ' | Files: ' + r.fileCount + ' | Status: ' + r.status);
   });
   console.log('--------------------------------------------------');
   console.log('Import completed successfully!');

@@ -472,39 +472,105 @@ var removeFilesFromProject = function(fileIdsToDelete, project) {
 
 
 /**
+ * Partition files into visible vs hidden.
+ * A file or folder is visible if:
+ * 1. It is not marked isHidden (isHidden !== true).
+ * 2. It is Root (uniqueId === 0 or parentUId === -1), OR its parent exists in the project, is a folder, and is visible.
+ * Any file or folder whose parent or ancestor is hidden is classified as hidden.
+ */
+var partitionFilesByVisibility = function(fileSet) {
+  if (!fileSet || !Array.isArray(fileSet)) {
+    return { visible: [], hidden: [] };
+  }
+
+  var fileMap = {};
+  for (var i = 0; i < fileSet.length; i++) {
+    var f = fileSet[i];
+    var uId = (f.uniqueId !== undefined) ? f.uniqueId : f.dataValues.uniqueId;
+    fileMap[uId] = f;
+  }
+
+  var isVisibleCache = {};
+  var isFileVisible = function(uId) {
+    if (isVisibleCache[uId] !== undefined) {
+      return isVisibleCache[uId];
+    }
+    var node = fileMap[uId];
+    if (!node) {
+      isVisibleCache[uId] = false;
+      return false;
+    }
+    var isHidden = (node.isHidden !== undefined) ? node.isHidden : node.dataValues.isHidden;
+    if (isHidden) {
+      isVisibleCache[uId] = false;
+      return false;
+    }
+    var pUId = (node.parentUId !== undefined) ? node.parentUId : node.dataValues.parentUId;
+    if (pUId === -1 || uId === 0) {
+      isVisibleCache[uId] = !isHidden;
+      return isVisibleCache[uId];
+    }
+    var parentNode = fileMap[pUId];
+    if (!parentNode) {
+      isVisibleCache[uId] = false;
+      return false;
+    }
+    var parentIsFolder = (parentNode.isFolder !== undefined) ? parentNode.isFolder : parentNode.dataValues.isFolder;
+    if (!parentIsFolder) {
+      isVisibleCache[uId] = false;
+      return false;
+    }
+    isVisibleCache[uId] = false;
+    var parentVisible = isFileVisible(pUId);
+    isVisibleCache[uId] = parentVisible;
+    return parentVisible;
+  };
+
+  var visibleFiles = [];
+  var hiddenFiles = [];
+  for (var j = 0; j < fileSet.length; j++) {
+    var file = fileSet[j];
+    var id = (file.uniqueId !== undefined) ? file.uniqueId : file.dataValues.uniqueId;
+    if (isFileVisible(id)) {
+      visibleFiles.push(file);
+    } else {
+      hiddenFiles.push(file);
+    }
+  }
+
+  return {
+    visible: visibleFiles,
+    hidden: hiddenFiles
+  };
+};
+
+/**
  * Returns a promise that resolves into an array containing all the project's hidden files.
  * @param {number} projectId the id of the project for which to retrieve the files.
  * @param {boolean} includeHiddenFolders if true, hidden folders are included, otherwise only hidden files are returned
  * @returns {*|Promise} a promise
  */
 var getAllHiddenFilesOfProject = function(projectId, includeHiddenFolders) {
-
-  // we certainly only want files or folders that are hidden
-  var queryConstraint = {
-    isHidden: true
-  };
-
-  // depending on the argument, we only return hidden files but not hidden folders
-  if(!(includeHiddenFolders)) {
-    queryConstraint.isFolder = false;
-  }
-
   return db.Project
-    .findAll( // note: need to use findAll again because of the 'where' in the include; it's a bug in sequelize
+    .findAll(
     {
       where: {id: projectId},
       include: [
-        {model: db.File, as: 'fileSet', where: queryConstraint}
+        {model: db.File, as: 'fileSet'}
       ]
     })
     .then(function(prj) {
-
-      // prj might have length 0 if the project has no hidden files
-      if(prj.length === 0) {
+      if(prj.length === 0 || !prj[0].fileSet) {
         return [];
       }
-      else {
-        return prj[0].fileSet; // return the array that contains the hidden files as elements
+      var partition = partitionFilesByVisibility(prj[0].fileSet);
+      if (includeHiddenFolders) {
+        return partition.hidden;
+      } else {
+        return partition.hidden.filter(function(f) {
+          var isFolder = (f.isFolder !== undefined) ? f.isFolder : f.dataValues.isFolder;
+          return !isFolder;
+        });
       }
     });
 };
@@ -745,4 +811,5 @@ exports.extractTestResult = extractTestResult;
 exports.getCombinedFiles = getCombinedFiles;
 exports.getShortProjectDescription = getShortProjectDescription;
 exports.recalculateUniqueIds = recalculateUniqueIds;
+exports.partitionFilesByVisibility = partitionFilesByVisibility;
 

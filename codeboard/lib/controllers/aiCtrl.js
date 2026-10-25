@@ -23,8 +23,11 @@ exports.hintLadder = function(req, res) {
   var level = parseInt(req.body.level, 10) || 3;
   var targetFilename = req.body.targetFilename || 'main.py';
   var runCompletedCleanly = !!req.body.runCompletedCleanly;
+  var forceRecheck = !!req.body.forceRecheck || !!req.body.recheck;
+  var useExistingOutput = !!req.body.useExistingOutput;
+  var files = req.body.files || [];
 
-  aiService.getHintLadder(projectId, userName, code, errorOutput, variables, level, targetFilename, runCompletedCleanly)
+  aiService.getHintLadder(projectId, userName, code, errorOutput, variables, level, targetFilename, runCompletedCleanly, forceRecheck, files, useExistingOutput)
     .then(function(result) {
       res.json(result);
     })
@@ -115,8 +118,9 @@ exports.runAndExplain = function(req, res) {
   var lineNumber = req.body.lineNumber || null;
   var isSelection = !!req.body.isSelection;
   var targetFilename = req.body.targetFilename || 'main.py';
+  var files = req.body.files || [];
 
-  aiService.runAndExplain(projectId, userName, code, output, variables, selection, lineNumber, isSelection, targetFilename)
+  aiService.runAndExplain(projectId, userName, code, output, variables, selection, lineNumber, isSelection, targetFilename, files)
     .then(function(result) {
       res.json(result);
     })

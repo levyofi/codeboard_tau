@@ -64,9 +64,9 @@ module.exports = function(app) {
 
   /** Routes related to a project **/
 
-  // route that's only used to check if the current user is an owner of the project
+  // route that's only used to check if the current user is an owner or TA of the project
   // (used in Angular's router at "resolve" time to prevent rendering of pages a user is not authorized to see)
-  app.get('/api/projects/:projectId/authorizedownercheck', mw.isOwner, projectCtrl.isAuthorizedOwner);
+  app.get('/api/projects/:projectId/authorizedownercheck', mw.isOwnerOrTa, projectCtrl.isAuthorizedOwner);
 
   // routes for the settings of a project
   app.get('/api/projects/:projectId/settings', mw.isValidProjectId, mw.isAuth, mw.isOwner, projectCtrl.getProjectSettings);
@@ -134,11 +134,11 @@ module.exports = function(app) {
 
   /** Routes used for logging functionality */
 
-  app.get('/api/log/user/summaryProjectAccess/:projectId', mw.isValidProjectId, mw.isAuth, mw.isOwner, logCtrl.getProjectAccessPerProjectLogs);
-  app.get('/api/log/user/summaryCompiler/:projectId', mw.isValidProjectId, mw.isAuth, mw.isOwner, logCtrl.getCompilerActivityPerProjectLogs);
-  app.get('/api/log/user/summarySubmitAccess/:projectId', mw.isValidProjectId, mw.isAuth, mw.isOwner, logCtrl.getSubmitPerProjectLogs);
-  app.get('/api/log/user/summaryProjectCompilationRunDay/:projectId', mw.isValidProjectId, mw.isAuth, mw.isOwner, logCtrl.getCompilationPerDayLogs); // get the summary of compilation and run per day for a project id
-  app.get('/api/log/user/summaryProjectAccessDay/:projectId', mw.isValidProjectId, mw.isAuth, mw.isOwner, logCtrl.getProjectAccessPerDayLogs); // get the summary of user access per day for a project id
+  app.get('/api/log/user/summaryProjectAccess/:projectId', mw.isValidProjectId, mw.isAuth, mw.isOwnerOrTa, logCtrl.getProjectAccessPerProjectLogs);
+  app.get('/api/log/user/summaryCompiler/:projectId', mw.isValidProjectId, mw.isAuth, mw.isOwnerOrTa, logCtrl.getCompilerActivityPerProjectLogs);
+  app.get('/api/log/user/summarySubmitAccess/:projectId', mw.isValidProjectId, mw.isAuth, mw.isOwnerOrTa, logCtrl.getSubmitPerProjectLogs);
+  app.get('/api/log/user/summaryProjectCompilationRunDay/:projectId', mw.isValidProjectId, mw.isAuth, mw.isOwnerOrTa, logCtrl.getCompilationPerDayLogs); // get the summary of compilation and run per day for a project id
+  app.get('/api/log/user/summaryProjectAccessDay/:projectId', mw.isValidProjectId, mw.isAuth, mw.isOwnerOrTa, logCtrl.getProjectAccessPerDayLogs); // get the summary of user access per day for a project id
 
 
   /** Routes for AI Pedagogical Tutor **/
