@@ -25,6 +25,10 @@ services:
       - NODE_ENV=development
       - PORT=3000
       - WS_HOSTNAME=${WS_HOSTNAME:-}
+      - BREVO_API_KEY=${BREVO_API_KEY:-}
+      - BREVO_SENDER_EMAIL=${BREVO_SENDER_EMAIL:-}
+      - BREVO_SENDER_NAME=${BREVO_SENDER_NAME:-}
+      - BREVO_REPLY_TO=${BREVO_REPLY_TO:-}
     depends_on:
       - mysql
       - mongo

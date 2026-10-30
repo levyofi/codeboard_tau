@@ -33,8 +33,15 @@ angular.module('codeboardApp')
 
           $scope.signinFailed = true;
 
+          var resetBase = (data && (data.resetPasswordLink || data.resetPasswordUrl)) ? (data.resetPasswordLink || data.resetPasswordUrl) : '/passwordreset';
+          var emailParam = '';
+          if (formData && formData.username && formData.username.indexOf('@') !== -1) {
+            emailParam = '?email=' + encodeURIComponent(formData.username);
+          }
+          $scope.resetPasswordLink = resetBase + emailParam;
+
           if(status === 401) {
-            $scope.formData.error = 'Invalid username, email or password.';
+            $scope.formData.error = (data && data.message) ? data.message : 'Invalid username, email or password.';
           }
           else {
             $scope.formData.error = 'Unknown error. Please try again.';

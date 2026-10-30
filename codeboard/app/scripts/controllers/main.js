@@ -39,6 +39,13 @@ angular.module('codeboardApp')
         .error(function(data, status, header, config) {
           console.log('Auth failed');
           $scope.authFailed = true;
+
+          var resetBase = (data && (data.resetPasswordLink || data.resetPasswordUrl)) ? (data.resetPasswordLink || data.resetPasswordUrl) : '/passwordreset';
+          var emailParam = '';
+          if (formData && formData.username && formData.username.indexOf('@') !== -1) {
+            emailParam = '?email=' + encodeURIComponent(formData.username);
+          }
+          $scope.resetPasswordLink = resetBase + emailParam;
         });
     };
   }]);

@@ -67,13 +67,20 @@ module.exports = {
   // configuration for nodemailer as used in mailSrv (to send welcome email, email password reset etc.)
   // list of pre-configured services: https://github.com/andris9/nodemailer-wellknown#supported-services
   email: {
-    service: '', // e.g. Gandi
-    user: '', // e.g. myUser
-    password: '', // e.g. s3%$#@#%34zJL53
+    service: process.env.EMAIL_SERVICE || '', // e.g. Gandi
+    user: process.env.EMAIL_USER || '', // e.g. myUser
+    password: process.env.EMAIL_PASSWORD || '', // e.g. s3%$#@#%34zJL53
 
     // the email address from which emails are send (welcome email, password reset email)
     // this address will show as the sender of the email
-    defaultEmail: 'Codeboard Info <info@codeboard.lifetau.cc>'
+    defaultEmail: process.env.BREVO_SENDER_EMAIL || process.env.EMAIL_DEFAULT || 'noreply@codeboard.lifetau.cc'
+  },
+
+  brevo: {
+    apiKey: process.env.BREVO_API_KEY || '',
+    senderEmail: process.env.BREVO_SENDER_EMAIL || 'noreply@codeboard.lifetau.cc',
+    senderName: process.env.BREVO_SENDER_NAME || 'Codeboard',
+    replyTo: process.env.BREVO_REPLY_TO || 'codeboard.lifetau@gmail.com'
   },
 
   // configuration for session data

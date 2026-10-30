@@ -18,7 +18,14 @@
               <label>Password</label>
               <input type="password" name="password" ng-model="formData.password" class="form-control" required/>
             </div>
-            <p class="text-danger" ng-show="signinFailed">{{formData.error}}</p>
+            <div class="alert alert-danger" ng-show="signinFailed" style="margin-top: 15px; margin-bottom: 15px;">
+              <div>{{formData.error}}</div>
+              <div style="margin-top: 6px;">
+                <a ng-href="{{resetPasswordLink || '/passwordreset'}}" class="alert-link" style="text-decoration: underline;">
+                  Forgot your password? Reset your password here.
+                </a>
+              </div>
+            </div>
             <button id="signup_create" type="submit" class="btn btn-primary">Sign in</button>
           </form>
         </div>

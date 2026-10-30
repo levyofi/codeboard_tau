@@ -60,6 +60,10 @@ app.config(['$routeProvider', '$locationProvider', function ($routeProvider, $lo
         templateUrl: 'partials/passwordReset',
         controller: 'PasswordResetCtrl'
       })
+      .when('/passwordreset/:token', {
+        templateUrl: 'partials/passwordReset',
+        controller: 'PasswordResetCtrl'
+      })
       .when('/assign-roles', {
         templateUrl: 'partials/assignRoles',
         controller: 'assignRolesCtrl',

@@ -12,29 +12,95 @@ var db = require('../models'),
   config = require('../config/config.js');
 
 
-// create reusable transport object (using default SMTP transport)
+var https = require('https');
 
-// promisify the transport and sendMail operations
-var transport = Promise.promisifyAll(nodemailer.createTransport({
-  service: config.email.service,
-  auth: {
-    user: config.email.user,
-    pass: config.email.password
-  }
-}));
+// create reusable transport object (using default SMTP transport if service configured)
+var transport = null;
+if (config.email && config.email.service) {
+  transport = Promise.promisifyAll(nodemailer.createTransport({
+    service: config.email.service,
+    auth: {
+      user: config.email.user,
+      pass: config.email.password
+    }
+  }));
+}
 
 /**
- * Sends an email throught the Codeboard Email account.
+ * Sends an email via Brevo transactional API
+ */
+var sendMailViaBrevo = function (aFrom, aTo, aSubject, aText) {
+  return new Promise(function (resolve, reject) {
+    var senderEmail = (config.brevo && config.brevo.senderEmail) || aFrom || 'noreply@codeboard.lifetau.cc';
+    var senderName = (config.brevo && config.brevo.senderName) || 'Codeboard';
+    var replyToEmail = (config.brevo && config.brevo.replyTo) || 'codeboard.lifetau@gmail.com';
+
+    var payload = {
+      sender: { name: senderName, email: senderEmail },
+      replyTo: { name: 'Codeboard Support', email: replyToEmail },
+      to: [{ email: aTo }],
+      subject: aSubject,
+      textContent: aText
+    };
+
+    var postData = JSON.stringify(payload);
+
+    var options = {
+      hostname: 'api.brevo.com',
+      port: 443,
+      path: '/v3/smtp/email',
+      method: 'POST',
+      headers: {
+        'api-key': config.brevo.apiKey,
+        'Content-Type': 'application/json',
+        'accept': 'application/json',
+        'Content-Length': Buffer.byteLength(postData)
+      }
+    };
+
+    var req = https.request(options, function (res) {
+      var data = '';
+      res.on('data', function (chunk) { data += chunk; });
+      res.on('end', function () {
+        if (res.statusCode >= 200 && res.statusCode < 300) {
+          try {
+            resolve(JSON.parse(data));
+          } catch (e) {
+            resolve(data);
+          }
+        } else {
+          reject(new Error('Brevo API error (' + res.statusCode + '): ' + data));
+        }
+      });
+    });
+
+    req.on('error', function (err) {
+      reject(err);
+    });
+
+    req.write(postData);
+    req.end();
+  });
+};
+
+/**
+ * Sends an email through Brevo (if configured) or SMTP transport.
  * @param {String} aFrom sender address of the email
  * @param {String} aTo receiver address of the email
  * @param {String} aSubject the email's subject
  * @param {String} aText the email's text
- * @return {Promise} a bluebird promise that resolves to function(error, info)
+ * @return {Promise} a bluebird promise
  */
 var sendMail = function (aFrom, aTo, aSubject, aText) {
-  return transport.sendMailAsync ({
-    from: aFrom, to: aTo, subject: aSubject, text: aText
-  });
+  if (config.brevo && config.brevo.apiKey) {
+    return sendMailViaBrevo(aFrom, aTo, aSubject, aText);
+  }
+  if (transport) {
+    return transport.sendMailAsync ({
+      from: aFrom, to: aTo, subject: aSubject, text: aText
+    });
+  }
+  return Promise.reject(new Error('Email service not configured.'));
 };
 
 
@@ -85,7 +151,32 @@ var sendResetPasswordMail = function (aEmail, aNewPassword) {
   return sendMail(resetMail.from, resetMail.to, resetMail.subject, resetMail.text);
 };
 
+/**
+ * Sends an email with a secure link to reset the password
+ * @param {String} aEmail recipient email
+ * @param {String} aResetUrl full reset link with token
+ */
+var sendResetPasswordLinkMail = function (aEmail, aResetUrl) {
+  var resetMail = {
+    from: config.email.defaultEmail,
+    to: aEmail,
+    subject: 'Password reset for Codeboard',
+    text: "You're receiving this email because you requested a password reset " +
+      "for your Codeboard user account.\n\n" +
+      "Please click on the following link (or copy and paste it into your browser) to choose a new password:\n\n" +
+      aResetUrl + "\n\n" +
+      "This link is valid for 1 hour.\n\n" +
+      "If you did not request a password reset, you can safely ignore this email; " +
+      "your password will remain unchanged.\n\n" +
+      "Happy hacking :)\n"
+  };
+
+  return sendMail(resetMail.from, resetMail.to, resetMail.subject, resetMail.text);
+};
+
 // export the service functions
 exports.sendMail = sendMail;
 exports.sendWelcomeMail = sendWelcomeMail;
 exports.sendResetPasswordMail = sendResetPasswordMail;
+exports.sendResetPasswordLinkMail = sendResetPasswordLinkMail;
+

@@ -9,63 +9,147 @@ angular.module('codeboardApp')
   .controller('PasswordResetCtrl', ['$scope', '$rootScope', '$http', '$location', '$routeParams',
     function ($scope, $rootScope, $http, $location, $routeParams) {
 
-      // the form's data
+      // the form's data for requesting reset
       $scope.formData = {};
 
-      // initially the from is not submitted
-      $scope.submitted = false;
-      // when the form is under submission, we want to deactivate the submit button and not send another request
-      $scope.isUnderSubmission = false;
+      // form data for setting new password
+      $scope.newPasswordData = {};
 
-      // object that's used to dynamically show/hide error and success information in the HTML template
+      // form submission states
+      $scope.submitted = false;
+      $scope.isUnderSubmission = false;
+      $scope.passwordMismatch = false;
+      $scope.passwordResetSuccess = false;
+
+      // check if a token was provided in the route, query string, or window.location
+      function extractToken() {
+        if ($routeParams && $routeParams.token) {
+          return $routeParams.token;
+        }
+        if ($location.search && $location.search().token) {
+          return $location.search().token;
+        }
+        if (typeof window !== 'undefined' && window.location) {
+          if (window.location.search) {
+            var match = window.location.search.match(/[?&]token=([^&;]+)/);
+            if (match && match[1]) {
+              return decodeURIComponent(match[1]);
+            }
+          }
+          var pathParts = window.location.pathname.split('/');
+          for (var i = 0; i < pathParts.length; i++) {
+            if (pathParts[i].toLowerCase() === 'passwordreset' && pathParts[i + 1]) {
+              return pathParts[i + 1];
+            }
+          }
+        }
+        return null;
+      }
+
+      var token = extractToken();
+      $scope.token = token;
+      $scope.hasToken = !!token;
+      $scope.tokenChecking = !!token;
+      $scope.tokenValid = false;
+      $scope.tokenError = false;
+      $scope.tokenErrorMessage = '';
+      $scope.resetUsername = '';
+
+      // Pre-fill email if passed in query string (e.g. from failed login link)
+      var emailParam = ($routeParams && $routeParams.email) || ($location.search && $location.search().email);
+      if (!emailParam && typeof window !== 'undefined' && window.location && window.location.search) {
+        var emailMatch = window.location.search.match(/[?&]email=([^&;]+)/);
+        if (emailMatch && emailMatch[1]) {
+          emailParam = decodeURIComponent(emailMatch[1]);
+        }
+      }
+      if (emailParam) {
+        $scope.formData.email = emailParam;
+      }
+
+      // object that's used to dynamically show/hide error and success information in the request form
       $scope.server = {
-        resetSuccess: false,          // the password reset was successful
-        errorUnknownFailure: false,   // there was an unkown error while trying to reset the password
-        errorEmailUnknown: false      // the email address is not registered with Codeboard
+        resetSuccess: false,
+        errorUnknownFailure: false,
+        errorEmailUnknown: false
       };
 
+      // If a token is present, verify it on load
+      if ($scope.hasToken) {
+        $http.get('/api/passwordReset/' + encodeURIComponent(token))
+          .success(function (data) {
+            $scope.tokenChecking = false;
+            $scope.tokenValid = true;
+            $scope.resetUsername = data.username;
+          })
+          .error(function (data) {
+            $scope.tokenChecking = false;
+            $scope.tokenValid = false;
+            $scope.tokenError = true;
+            $scope.tokenErrorMessage = (data && data.msg) ? data.msg : 'This password reset link is invalid or has expired.';
+          });
+      }
 
       /**
        * Sends the password reset request to the server.
-       * @param {Object} formData the data from the form (has only the single property 'email')
+       * @param {Object} formData the data from the form (has property 'email')
        */
       $scope.resetPassword = function (formData) {
-
-        // the user submitted the form, we're processing it
         $scope.submitted = true;
-        // disable the submit button
         $scope.isUnderSubmission = true;
 
-        // reset any error or success status that might be active from a previous submission
         $scope.server.resetSuccess = false;
         $scope.server.errorEmailUnknown = false;
         $scope.server.errorUnknownFailure = false;
 
         var payload = {
           email: formData.email
-        }
-
+        };
 
         $http.put('/api/passwordreset', payload)
-          .success(function (data, status, header, config) {
-
-            // show the confirmation that a new password was send via email
+          .success(function (data) {
             $scope.server.resetSuccess = true;
-            // enable the submit button
             $scope.isUnderSubmission = false;
-
           })
           .error(function (data, status) {
-
-            // enable the submit button
             $scope.isUnderSubmission = false;
-
             if (status === 403) {
               $scope.server.errorEmailUnknown = true;
-            }
-            else {
+            } else {
               $scope.server.errorUnknownFailure = true;
             }
+          });
+      };
+
+      /**
+       * Sets a new password using the verified reset token.
+       * @param {Object} newPasswordData contains 'password' and 'confirmPassword'
+       */
+      $scope.setNewPassword = function (newPasswordData) {
+        $scope.submitted = true;
+        $scope.passwordMismatch = false;
+
+        if (!newPasswordData.password || newPasswordData.password.length < 6) {
+          return;
+        }
+
+        if (newPasswordData.password !== newPasswordData.confirmPassword) {
+          $scope.passwordMismatch = true;
+          return;
+        }
+
+        $scope.isUnderSubmission = true;
+
+        $http.post('/api/passwordReset/' + encodeURIComponent($scope.token), { password: newPasswordData.password })
+          .success(function (data) {
+            $scope.isUnderSubmission = false;
+            $scope.passwordResetSuccess = true;
+          })
+          .error(function (data) {
+            $scope.isUnderSubmission = false;
+            $scope.tokenError = true;
+            $scope.tokenValid = false;
+            $scope.tokenErrorMessage = (data && data.msg) ? data.msg : 'Problem resetting your password. Please try again.';
           });
       };
 

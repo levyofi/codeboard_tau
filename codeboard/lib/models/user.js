@@ -36,6 +36,8 @@ module.exports = function(sequelize, DataTypes) {
         }
       },
       salt: DataTypes.STRING(1024),
+      resetPasswordToken: DataTypes.STRING,
+      resetPasswordExpires: DataTypes.DATE,
       url: DataTypes.STRING,
       location: DataTypes.STRING,
       institution: DataTypes.STRING,

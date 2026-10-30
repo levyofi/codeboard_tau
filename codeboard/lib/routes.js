@@ -31,6 +31,10 @@ module.exports = function(app) {
   /** Route to reset the password */
 
   app.put('/api/passwordReset', authCtrl.resetPassword);
+  app.post('/api/passwordReset', authCtrl.resetPassword);
+  app.get('/api/passwordReset/:token', authCtrl.verifyResetToken);
+  app.post('/api/passwordReset/:token', authCtrl.setNewPasswordWithToken);
+  app.put('/api/passwordReset/:token', authCtrl.setNewPasswordWithToken);
 
 
   /** Routes related to users **/

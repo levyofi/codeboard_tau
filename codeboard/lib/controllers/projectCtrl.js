@@ -1044,6 +1044,7 @@ var initLtiSession = function (req, res) {
 
   // the id of project
   var _projectId = req.params.projectId;
+  console.log('initLtiSession incoming request: projectId=' + _projectId + ', method=' + req.method + ', host=' + req.get('host') + ', url=' + req.originalUrl);
   console.log('initLtiSession incoming req.body:', JSON.stringify(req.body));
 
   // the lti POST might have a query string such as: /lti/project/17?view=1.0-2.1
@@ -1100,6 +1101,18 @@ var initLtiSession = function (req, res) {
       var _altUrl = altProtocol + '://' + host + pathname;
       var _altEncodedSignature = oauthSignature.generate(_httpMethod, _altUrl, _parameters, _consumerSecret, _tokenSecret);
       isMatch = (req.body.oauth_signature === oauthSignature.Rfc3986.prototype.decode(_altEncodedSignature));
+    }
+
+    if (!isMatch) {
+      console.log('LTI signature mismatch:', {
+        urlTried: _url,
+        protocol: protocol,
+        host: host,
+        pathname: pathname,
+        consumerKeyInReq: req.body.oauth_consumer_key,
+        signatureInReq: req.body.oauth_signature,
+        signatureCalculated: oauthSignature.Rfc3986.prototype.decode(_encodedSignature)
+      });
     }
 
     return isMatch;
