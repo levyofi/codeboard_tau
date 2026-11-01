@@ -7,11 +7,13 @@ angular.module('codeboardApp')
     $scope.username = UserSrv.getUsername();
 
     $scope.isAuth = UserSrv.isAuthenticated();
+    $scope.canManageRoles = UserSrv.canManageRoles();
 
 
     $scope.$on('userLoggedIn', function(event, args) {
       $scope.username = UserSrv.getUsername();
       $scope.isAuth = UserSrv.isAuthenticated();
+      $scope.canManageRoles = UserSrv.canManageRoles();
     });
 
 

@@ -6,7 +6,7 @@
     <div class="col-md-9">
       <ul class="nav nav-pills pull-right">
         <li><a href="/projects">Explore</a></li>
-        <li ng-show="isAuth"><a href="/assign-roles"><span class="glyphicon glyphicon-user"></span> Roles</a></li>
+        <li ng-show="isAuth && canManageRoles"><a href="/assign-roles"><span class="glyphicon glyphicon-user"></span> Roles</a></li>
         <li ng-show="username">
           <a ng-href="/users/{{username}}">{{username}}</a>
         </li>

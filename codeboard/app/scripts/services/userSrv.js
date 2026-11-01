@@ -5,6 +5,7 @@ angular.module('codeboardApp')
 
     var _isAuthenticated = false;
     var _username = '';
+    var _canManageRoles = false;
 
     this.getUsername = function() {
       return _username;
@@ -14,10 +15,15 @@ angular.module('codeboardApp')
       return _isAuthenticated;
     }
 
+    this.canManageRoles = function() {
+      return _canManageRoles;
+    }
 
-    var setAuthenticatedUser = function(aUsername) {
+
+    var setAuthenticatedUser = function(aUsername, aCanManageRoles) {
       _username = aUsername;
       _isAuthenticated = true;
+      _canManageRoles = !!aCanManageRoles;
     }
 
 
@@ -29,6 +35,7 @@ angular.module('codeboardApp')
       );
       _username = '';
       _isAuthenticated = false;
+      _canManageRoles = false;
     }
 
 
@@ -38,7 +45,7 @@ angular.module('codeboardApp')
 
       SessionRes.get(
         function(data){
-          setAuthenticatedUser(data.username);
+          setAuthenticatedUser(data.username, data.canManageRoles);
           $rootScope.$broadcast('userLoggedIn');
         },
         function(error) {

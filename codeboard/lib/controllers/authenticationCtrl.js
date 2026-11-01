@@ -11,7 +11,8 @@ var passport = require('passport'),
   db = require('../models'),
   logSrv = require('../services/logSrv.js'),
   mailSrv = require('../services/mailSrv.js'),
-  coboUtil = require('../util.js');
+  coboUtil = require('../util.js'),
+  roleCtrl = require('./roleCtrl.js');
 
 
 
@@ -38,7 +39,13 @@ var login = function(req, res, next) {
       }
       logSrv.addPageLog(logSrv.events.signinEvent(req, user.username));
 
-      return res.json(200, {username: user.username, authenticated: true});
+      roleCtrl.canUserManageAnyRoles(user.id)
+        .then(function(canManage) {
+          return res.json(200, {username: user.username, authenticated: true, canManageRoles: canManage});
+        })
+        .catch(function() {
+          return res.json(200, {username: user.username, authenticated: true, canManageRoles: false});
+        });
     });
   })(req, res, next);
 };
@@ -52,10 +59,17 @@ var logout = function(req, res) {
 
 
 var isAuthenticated = function(req, res) {
-  if(req.isAuthenticated())
-    res.json(200, {username: req.user.username});
-  else
+  if(req.isAuthenticated()) {
+    roleCtrl.canUserManageAnyRoles(req.user.id)
+      .then(function(canManage) {
+        res.json(200, {username: req.user.username, canManageRoles: canManage});
+      })
+      .catch(function() {
+        res.json(200, {username: req.user.username, canManageRoles: false});
+      });
+  } else {
     res.json(401, {message: 'The user is not authenticated.'});
+  }
 };
 
 

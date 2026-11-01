@@ -56,6 +56,7 @@ angular.module('codeboardApp')
           $scope.userSet = data.userSet;
 
           $scope.currentUserIsSelf = (UserSrv.isAuthenticated() && data.username === UserSrv.getUsername());
+          $scope.canManageRoles = UserSrv.canManageRoles();
         })
         .error(function(err) {
           // there was an error, most likely we didn't find the user, so we redirect to the 404

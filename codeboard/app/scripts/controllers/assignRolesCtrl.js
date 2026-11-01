@@ -75,6 +75,9 @@ angular.module('codeboardApp')
             p.selected = false;
             return p;
           });
+          if ($scope.projects.length === 0) {
+            showAlert('info', 'No projects found. You can only manage roles on projects where you are a Teaching Assistant (TA) or Course Instructor (Owner).');
+          }
         })
         .error(function() {
           $scope.loadingProjects = false;
@@ -124,9 +127,10 @@ angular.module('codeboardApp')
         project.isDirectTa = (role === 'ta');
         showAlert('success', 'Updated project "' + project.projectname + '" to ' + (role === 'ta' ? 'TA' : 'Student') + '.');
       })
-      .error(function() {
+      .error(function(data) {
         $scope.savingRole = false;
-        showAlert('danger', 'Failed to update project role.');
+        var msg = (data && data.msg) ? data.msg : 'Failed to update project role.';
+        showAlert('danger', msg);
       });
     };
 
@@ -163,9 +167,10 @@ angular.module('codeboardApp')
         $scope.selectAllChecked = false;
         showAlert('success', 'Successfully updated ' + data.count + ' project(s) to ' + (role === 'ta' ? 'TA' : 'Student') + '.');
       })
-      .error(function() {
+      .error(function(data) {
         $scope.savingRole = false;
-        showAlert('danger', 'Error updating selected projects.');
+        var msg = (data && data.msg) ? data.msg : 'Error updating selected projects.';
+        showAlert('danger', msg);
       });
     };
 

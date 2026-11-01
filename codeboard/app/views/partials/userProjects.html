@@ -52,7 +52,7 @@
         <button class="btn btn-primary" id="userProjects_importProject" ng-click="showImportSection = !showImportSection">
           <span class="glyphicon glyphicon-import"></span> Import projects (.zip)
         </button>
-        <a class="btn btn-info" href="/assign-roles"><span class="glyphicon glyphicon-user"></span> Assign Roles</a>
+        <a class="btn btn-info" href="/assign-roles" ng-show="canManageRoles"><span class="glyphicon glyphicon-user"></span> Assign Roles</a>
         <a class="btn btn-default" ng-href="/users/{{user.username}}/settings">Edit user settings</a>
       </div>
     </div>
