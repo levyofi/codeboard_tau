@@ -1,79 +1,271 @@
 # Codeboard Tau
 
-**Note on Origins:** Codeboard Tau is a fork and modernization of the original [Codeboard.io](https://github.com/codeboardio) project, which was an excellent open-source web-based IDE that is now approaching retirement. This repository rescues and upgrades that system so it can continue to be self-hosted in modern environments.
-
-Codeboard Tau is a fully containerized, modernized version of the legacy Codeboard IDE system. It relies heavily on Docker to isolate services and safely run execution sandboxes for user-submitted code.
-
-## System Architecture
-* **Codeboard (Frontend & Core API):** Serves the main IDE interface and handles user accounts/projects.
-* **Mantra (Execution Manager):** Receives code from the IDE, creates secure Docker containers (sandboxes) on the fly, runs the code, and streams the output back via WebSockets.
-* **Kali (Testing Manager):** Manages running automated test suites for user code.
-* **MongoDB & MySQL:** Databases used for user data, sessions, and project states.
+**Note on Origins:** Codeboard Tau is a fork and modernization of the original [Codeboard.io](https://github.com/codeboardio) project, which was an excellent open-source web-based IDE. This repository modernizes and hardens the architecture so it can be self-hosted securely and reliably on modern Linux operating systems with full Docker containerization, GPU-accelerated AI tutoring, automated cleanup, and watchdog resilience.
 
 ---
 
-## Installation & Deployment Guide
+## Table of Contents
+1. [System Architecture](#system-architecture)
+2. [Prerequisites](#prerequisites)
+3. [Step-by-Step Installation](#step-by-step-installation)
+4. [Production System Hardening (CRITICAL)](#production-system-hardening-critical)
+5. [Watchdog & Automated Maintenance](#watchdog--automated-maintenance)
+6. [Verification & Health Checks](#verification--health-checks)
+7. [Post-Crash Recovery Runbook](#post-crash-recovery-runbook)
+8. [Architecture Modernizations & Technical Notes](#architecture-modernizations--technical-notes)
 
-To deploy this system to a new server (or set it up locally), you only need **Docker** and **Docker Compose (V2)** installed on your machine. No local Node.js or database dependencies are required.
+---
 
-### 1. Build the Execution Sandboxes (CRITICAL)
-Codeboard requires language-specific execution sandboxes (like Python or Java) to safely run user code. These images are custom and must be built on the host machine before the main application starts.
+## System Architecture
 
-1. Navigate to the docker build folder:
-   ```bash
-   cd codeboard_docker
-   ```
-2. Make the script executable and run it to build all required images:
-   ```bash
-   chmod +x build_all_docker.sh
-   sudo ./build_all_docker.sh
-   ```
-*(This may take a few minutes as it pulls down base images like Ubuntu and installs the necessary compilers).*
+The system consists of 6 core services running via Docker Compose:
 
-### 2. Configure the WebSocket Endpoint (Automatic)
-When a user clicks "Run", real-time execution output streams via WebSockets.
+* **Codeboard (Port 3000):** Frontend Angular IDE & core Node.js Express API.
+* **Mantra (Port 9090):** Execution manager. Creates ephemeral Docker containers on the host Docker daemon, runs student code with CPU/memory caps, and streams output via WebSockets.
+* **Kali (Port 9091):** Automated test suite runner (JUnit, unittest, etc.).
+* **MySQL 5.7:** Relational database for user accounts, project metadata, roles, and project ownerships.
+* **MongoDB 2.6:** Document store for user sessions, compiler logs, and AI tutor analytics.
+* **Ollama (Port 11434):** Local LLM server with NVIDIA GPU passthrough for the interactive pedagogical AI tutor.
 
-Codeboard automatically detects and routes WebSockets through the main server port (3000) using the client browser's origin:
-- **Tunnels / HTTPS:** Automatically uses `wss://<your-domain>/containers/...` (port 443).
-- **Localhost / HTTP:** Automatically uses `ws://localhost:3000/containers/...` (proxied to Mantra).
+```
+       [ Client Browser ]
+               │
+        (HTTPS / WSS)
+               │
+    [ Cloudflare Tunnel / Reverse Proxy ]
+               │
+    ┌──────────┴─────────────────────────┐
+    │                                    │ (Port 3000)
+    │                       [ Codeboard Web IDE ]
+    │                                    │
+    │           ┌────────────────────────┼────────────────────────┐
+    ▼           ▼                        ▼                        ▼
+ [ Mantra ]  [ Kali ]             [ MySQL 5.7 ]             [ MongoDB 2.6 ]
+ (Run Code) (Unit Tests)         (Users / Roles)           (Sessions / Logs)
+    │           │                        ▲
+    └─────┬─────┘                        │
+          ▼                       [ Ollama LLM ]
+   Docker Socket                   (qwen2.5-coder)
+          ▼
+   [ cobo/python ]
+   [ cobo/gcc    ]   (Ephemeral Sandboxes: Memory/CPU capped)
+   [ cobo/java8  ]
+```
 
-No manual configuration is required out of the box. However, if you wish to explicitly override the WebSocket endpoint hostname, you can set the `WS_HOSTNAME` environment variable (e.g. `WS_HOSTNAME=wss://codeboard.lifetau.cc`).
+---
 
-### 3. Launch the Stack
-Return to the root directory (where `docker-compose.yml` is located) and boot the entire system using Docker Compose.
+## Prerequisites
 
+### 1. Hardware & OS
+* **OS:** Ubuntu 20.04 / 22.04 LTS (or Debian-based Linux).
+* **RAM:** Minimum 8 GB recommended (16 GB+ recommended when running Ollama models).
+* **GPU (Optional):** NVIDIA GPU with current NVIDIA drivers and NVIDIA Container Toolkit (for local Ollama inference acceleration).
+
+### 2. Software Packages
+Install Docker Engine and Docker Compose V2:
 ```bash
+sudo apt update && sudo apt install -y curl git jq
+
+# Install Docker Engine & Compose
+curl -fsSL https://get.docker.com | sh
+
+# Add your user to the docker group (avoid needing sudo for docker commands)
+sudo usermod -aG docker $USER
+newgrp docker
+```
+
+If using GPU with Ollama, ensure NVIDIA Container Toolkit is installed:
+```bash
+sudo apt-get install -y nvidia-container-toolkit
+sudo nvidia-ctk runtime configure --runtime=docker
+sudo systemctl restart docker
+```
+
+---
+
+## Step-by-Step Installation
+
+### Step 1: Clone the Repository & Configure Permissions
+```bash
+git clone https://github.com/tau-courses/codeboard_tau.git /home/ofir/tau/codeboard_tau
+cd /home/ofir/tau/codeboard_tau
+
+# Create the shared sandbox directory with full access
+mkdir -p /tmp/projects
+chmod 777 /tmp/projects
+```
+
+### Step 2: Create External Docker Volumes
+The compose file declares `ollama_data` as an external volume to protect models across stack redeployments:
+```bash
+docker volume create ollama_data
+```
+
+### Step 3: Configure Environment Variables
+Copy `.env.example` to `.env` and fill in necessary keys (e.g. Brevo email API keys for password resets):
+```bash
+cp .env.example .env
+nano .env
+```
+
+### Step 4: Build Execution Sandbox Images (CRITICAL)
+Mantra and Kali spawn isolated containers on the host Docker daemon using pre-built sandbox images. **These must be built before starting the application**:
+```bash
+cd codeboard_docker
+chmod +x build_all_docker.sh
+./build_all_docker.sh
 cd ..
+```
+This builds:
+* `cobo/ubuntu`: Base execution image.
+* `cobo/gcc`: C / C++ build tools.
+* `cobo/java8-junit4`: Java 8 and JUnit 4 runner.
+* `cobo/python`: Ubuntu 22.04 with Python 3, NumPy, SciPy, Pandas, PIL, Matplotlib, and `plotsforcodeboard`.
+
+### Step 5: Start the Compose Stack
+Build and start all services in detached mode:
+```bash
 docker compose up -d --build
 ```
 
-This command will:
-1. Build the Node.js containers for Codeboard, Mantra, and Kali.
-2. Download MongoDB and MySQL.
-3. Link the internal networks and shared directories (like `/tmp/projects`).
-4. Start the system in the background.
-
-### 4. Access the App
-Once the containers are running, you can access the IDE by visiting:
-**`http://localhost:3000`** (or your server's public IP on port 3000).
-
-You can register a new user account directly on the homepage and start creating projects immediately.
+### Step 6: Pull Ollama Model (AI Tutor)
+If using the AI pedagogical tutor, pull the recommended model into the `ollama` container:
+```bash
+docker compose exec -T ollama ollama pull qwen2.5-coder:7b
+```
 
 ---
 
-## Development Notes
-* **Container Bind Mounts:** The `docker-compose.yml` is configured to map `/tmp/projects` across both the host and the `mantra` container. This ensures that when Mantra creates an execution sandbox on the host's Docker socket, the sandbox can successfully locate the user's code files on disk.
-* **Database Persistence:** The `docker-compose.yml` mounts local volumes for both `mysql_data` and `mongo_data` so your projects and accounts survive container restarts.
+## Production System Hardening (CRITICAL)
+
+To prevent system hangs, boot stalls, and disk exhaustion during continuous operation or after power cuts, apply the following hardening configurations:
+
+### 1. Prevent Docker Boot Hangs (`TimeoutStartSec=120s`)
+By default, Docker's systemd unit uses `TimeoutStartSec=0` (no timeout). If containerd needs to replay journals or scan snapshots after an unclean shutdown, systemd can hang boot indefinitely (`A start job is running for Docker ... (no limit)`).
+
+Apply the repository's drop-in override:
+```bash
+sudo mkdir -p /etc/systemd/system/docker.service.d
+sudo cp /home/ofir/tau/codeboard_tau/systemd/docker.service.d/override.conf /etc/systemd/system/docker.service.d/override.conf
+sudo systemctl daemon-reload
+```
+Verify the timeout is active:
+```bash
+systemctl show -p TimeoutStartUSec docker.service
+# Expected output: TimeoutStartUSec=2min
+```
+
+### 2. Configure Systemd Autostart (`codeboard.service`)
+Install the provided systemd service so Codeboard automatically launches on system boot and performs graceful shutdowns:
+```bash
+sudo cp /home/ofir/tau/codeboard_tau/codeboard.service /etc/systemd/system/codeboard.service
+sudo systemctl daemon-reload
+sudo systemctl enable codeboard.service
+```
+
+### 3. Public Domain & SSL (Cloudflare Tunnel)
+If using Cloudflare Tunnel (`cloudflared`):
+```bash
+# Follow Cloudflare dashboard instructions to install /usr/bin/cloudflared and token
+sudo systemctl enable cloudflared.service
+sudo systemctl restart cloudflared.service
+```
 
 ---
 
-## What We Changed to Make it Work
-The original Codeboard system was built around 2015-2016 for older versions of Node.js, Boot2Docker, and legacy MongoDB. To bring this system back to life in a modern context, the following deep modifications were made:
+## Watchdog & Automated Maintenance
 
-1. **Dockerized Microservices:** Created custom `Dockerfile`s for `codeboard`, `mantra`, and `kali` to freeze them onto `node:6`, ensuring legacy dependencies run flawlessly without host machine version conflicts.
-2. **Docker Socket Proxying (Socat):** The `mantra` and `kali` execution services were hardcoded to reach out to Boot2Docker via raw TCP (like `192.168.x.x`). We injected a lightweight `socat` proxy into their containers to translate those hardcoded TCP calls seamlessly to the host's `/var/run/docker.sock`, allowing sandboxes to be spawned securely using modern Docker Engine.
-3. **Volume Path Alignment:** Fixed a critical bug where sandboxes would boot up empty. Docker-out-of-Docker execution meant the sandboxes mounted volumes from the host's perspective, not Mantra's. We added shared `/tmp/projects` mounts via `docker-compose.yml` and environment variables (`MANTRA_PATH` and `KALI_PATH`) so paths align perfectly across all layers.
-4. **WebSocket Stream Decoding:** Modern Docker Engine APIs stream execution outputs as binary `Blob` frames instead of plain text. The legacy Angular frontend was failing with `[object Blob]`. We patched `websocketSrv.js` to intercept Blob traffic and decode it dynamically using a `FileReader`.
-5. **Dependency Pinning:** Pinned notoriously breaking nested packages like `busboy` and `tough-cookie` to ES5-compatible versions to prevent Node 6 startup crashes and syntax errors.
-6. **Relaxed Filename Restrictions:** Updated the Angular form validations in `ideNodeActionCtrl.js` to allow creating files without extensions (e.g., `Makefile`, `Dockerfile`, or scripts). 
-7. **Database Upgrades:** Updated `docker-compose.yml` to use `mongo:3.2` and modern MySQL images with strict configuration flags to appease legacy ORMs.
+Mantra and Kali create ephemeral containers for every user execution. Even though application-level event listeners automatically remove containers upon exit, automated background maintenance ensures stopped containers never accumulate.
+
+### Configure Crontab
+Edit the user crontab (`crontab -e`):
+```cron
+# 1. Healthcheck watchdog & recovery (runs every 5 minutes)
+*/5 * * * * /home/ofir/tau/codeboard_tau/healthcheck.sh >> /tmp/codeboard_health.log 2>&1
+
+# 2. Hourly stopped sandbox container prune (fallback)
+0 * * * * docker container prune -f --filter "until=1h" >/dev/null 2>&1
+
+# 3. Nightly database backup (runs at 2:00 AM)
+0 2 * * * /home/ofir/tau/codeboard_tau/backup_databases.sh >> /tmp/codeboard_backup.log 2>&1
+```
+
+### What `healthcheck.sh` Does:
+1. Verifies `/tmp/projects` exists with `chmod 777`.
+2. Deletes temp project directories older than 60 minutes.
+3. Prunes exited containers older than 1 hour.
+4. **Emergency High-Watermark Guard:** If exited/created containers exceed 50, forces an immediate prune.
+5. Verifies all 6 containers (`codeboard`, `mantra`, `kali`, `mysql`, `mongo`, `ollama`) are `Up`.
+6. Pings the web HTTP endpoint on port 3000; triggers auto-recovery (`docker compose up -d`) if down.
+
+---
+
+## Verification & Health Checks
+
+### 1. Test Stack Health
+```bash
+./healthcheck.sh
+# Expected output: [OK: All services (codeboard, mantra, kali, mysql, mongo, ollama) are healthy.]
+```
+
+### 2. Verify Databases & Data
+```bash
+# MySQL: Check tables and record counts
+docker compose exec -T mysql mysql -ucodeboard -pcodeboard_pass codeboard -e "SELECT count(*) FROM Users; SELECT count(*) FROM Projects;"
+
+# MongoDB: Check active collections and sessions
+docker compose exec -T mongo mongo codeboardSession --eval "print('sessions:', db.sessions.count());"
+
+# Ollama: Verify model loaded and GPU detected
+docker compose exec -T ollama ollama list
+```
+
+### 3. Test Code Execution & Visualizations
+Test the sandbox runtime and Tau Matplotlib/PIL output hooks:
+```bash
+docker run --rm -v $(pwd):/workspace -w /workspace cobo/python python3 test_plotsforcodeboard.py
+```
+Should print `All tests passed successfully! Output is ready for Codeboard HTML console.` along with valid Base64 PNG tags.
+
+---
+
+## Post-Crash Recovery Runbook
+
+If the server loses power or restarts abruptly, use this runbook to safely verify and recover the system:
+
+1. **Verify Filesystem & Disks**:
+   ```bash
+   sudo smartctl -H /dev/sda
+   ```
+2. **Check Container Status**:
+   ```bash
+   docker ps -a
+   ```
+3. **Database Journal Recovery**:
+   * MongoDB and MySQL automatically replay journals on startup.
+   * Check logs to confirm completion:
+     ```bash
+     docker compose logs --tail=40 mongo
+     docker compose logs --tail=40 mysql
+     ```
+4. **Restart Web App (If it started before DB recovery completed)**:
+   ```bash
+   docker compose restart codeboard
+   ```
+5. **Clean Orphaned Inodes Safely**:
+   If an old containerd database or thousands of dead containers ever need removal, always run with idle I/O priority to avoid locking the system:
+   ```bash
+   ionice -c3 nice -n 19 rm -rf /path/to/target.old
+   ```
+
+---
+
+## Architecture Modernizations & Technical Notes
+
+To allow this legacy system (originally created 2015-2016) to run reliably on modern Linux systems, key upgrades were engineered:
+
+1. **Socat Docker Socket Proxying:** Mantra and Kali originally reached out to Boot2Docker via raw TCP on port 2375. A lightweight `socat` proxy in each container bridges TCP calls to `/var/run/docker.sock` without exposing the socket publicly.
+2. **WebSocket Binary Frame Decoding:** Modern Docker Engine streams execution output as binary frames. Legacy Angular frontend was updated in `websocketSrv.js` to decode binary frames via `FileReader` instead of displaying `[object Blob]`.
+3. **Resilient Event Stream Watchdog:** Mantra's `monitorEvents` was rewritten to reconnect indefinitely with capped backoff, preventing dropped event connections from stranding containers in `Exited` status.
+4. **Kali Cleanup Traps:** Kali's execution script (`docker-run-timeout.sh`) uses bash traps (`trap 'docker rm -f "$cont" &> /dev/null' EXIT INT TERM`) guaranteeing sandbox containers are removed even on timeouts or process kills.
+5. **Modernized Python Sandbox:** Updated `cobo/python` to Ubuntu 22.04 with Python 3, NumPy, SciPy, Pandas, PIL, Matplotlib, and injected `plotsforcodeboard.py` for Tau recitation support.
