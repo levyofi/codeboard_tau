@@ -2607,6 +2607,56 @@ app.controller('IdeCtrl',
         return ProjectFactory.getProject().userRole === 'userproject';
       }
 
+      /**
+       * Opens modal to clone the current project (for Owners and TAs).
+       */
+      $scope.openCloneProjectModal = function() {
+        if (!$scope.currentRoleIsStaff()) return;
+
+        var prjName = ProjectFactory.getProject().name || ('Project ' + $routeParams.projectId);
+        var cloneModalInstanceCtrl = ['$scope', '$uibModalInstance', '$http', function($modalScope, $uibModalInstance, $http) {
+          $modalScope.sourceProjectName = prjName;
+          $modalScope.cloneData = {
+            projectname: prjName + ' (Copy)'
+          };
+          $modalScope.cloning = false;
+          $modalScope.cloneError = '';
+
+          $modalScope.ok = function() {
+            if (!$modalScope.cloneData.projectname || !$modalScope.cloneData.projectname.trim() || $modalScope.cloning) {
+              return;
+            }
+            $modalScope.cloning = true;
+            $modalScope.cloneError = '';
+
+            $http.post('/api/projects/' + $routeParams.projectId + '/clone', {
+              projectname: $modalScope.cloneData.projectname.trim()
+            }).success(function(res) {
+              $modalScope.cloning = false;
+              $uibModalInstance.close(res);
+            }).error(function(err) {
+              $modalScope.cloning = false;
+              $modalScope.cloneError = (err && err.message) ? err.message : 'Failed to clone project.';
+            });
+          };
+
+          $modalScope.cancel = function() {
+            $uibModalInstance.dismiss('cancel');
+          };
+        }];
+
+        var modalInstance = $uibModal.open({
+          templateUrl: 'CloneProjectModalContent.html',
+          controller: cloneModalInstanceCtrl
+        });
+
+        modalInstance.result.then(function(res) {
+          if (res && res.id) {
+            $location.path('/projects/' + res.id + '/summary');
+          }
+        });
+      };
+
 
       /**
        * Function that broadcasts messages when an element in the NavBar is clicked by the user.
@@ -2644,6 +2694,9 @@ app.controller('IdeCtrl',
           case ('show_share_project'):
             var req = IdeMsgService.msgShowShareProjectModalRequest();
             $rootScope.$broadcast(req.msg);
+            break;
+          case ('clone_project'):
+            $scope.openCloneProjectModal();
             break;
           case ('show_editor_settings'):
             var req = IdeMsgService.msgShowEditorSettingsRequest($scope.aceEditorSettings);

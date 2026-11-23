@@ -41,7 +41,7 @@
         <div class="col-md-10 col-md-offset-1">
           <label>Owners</label>
           <p>
-            <span ng-repeat="owner in prj.ownerSet"><a href="/users/{{owner.username}}">{{owner.username}}</a> </span>
+            <span ng-repeat="owner in prj.ownerSet">{{owner.username}}<span ng-if="!$last">, </span></span>
           </p>
         </div>
       </div>
@@ -59,6 +59,7 @@
         <div class="col-md-10 col-md-offset-1">
           <a class="btn btn-default" href="/projects/{{prj.id}}" role="button">Open in IDE</a>
           <div class="btn-group pull-right" role="group" ng-show="isCurrentUserProjectStaff()">
+            <button type="button" class="btn btn-default" ng-click="openCloneModal()" title="Clone project"><span class="glyphicon glyphicon-duplicate"></span> Clone</button>
             <a href="/projects/{{prj.id}}/settings" role="button" class="btn btn-default" title="Edit project settings" ng-show="isCurrentUserProjectOwner()"><span class="glyphicon glyphicon-wrench"></span></a>
             <a href="/projects/{{prj.id}}/stats" role="button" class="btn btn-default" title="Show project statistics &amp; AI analytics"><span class="glyphicon glyphicon-stats"></span></a>
             <a href="/projects/{{prj.id}}/userprojects" role="button" class="btn btn-default" title="Show user versions of project"><span class="glyphicon glyphicon-user"></span></a>
@@ -68,6 +69,31 @@
       </div>
 
     </div>
+  </div>
+
+  <!-- Modal for cloning a project -->
+  <div>
+    <script type="text/ng-template" id="CloneProjectModalContent.html">
+      <div class="modal-header">
+        <h3 class="modal-title"><span class="glyphicon glyphicon-duplicate"></span> Clone Project</h3>
+      </div>
+      <div class="modal-body">
+        <p>Create a full copy of <strong>{{sourceProjectName}}</strong> (including all files, hidden files, and settings) under your account.</p>
+        <div class="form-group">
+          <label for="cloneProjectNameInput">New project name</label>
+          <input type="text" class="form-control" id="cloneProjectNameInput" ng-model="cloneData.projectname" ng-enter="ok()" required autofocus>
+        </div>
+        <div ng-show="cloneError" class="alert alert-danger" style="margin-bottom: 0;">
+          {{cloneError}}
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-primary" ng-click="ok()" ng-disabled="cloning || !cloneData.projectname.trim()">
+          <span class="glyphicon glyphicon-duplicate"></span> {{cloning ? 'Cloning...' : 'Clone project'}}
+        </button>
+        <button class="btn btn-default" ng-click="cancel()" ng-disabled="cloning">Cancel</button>
+      </div>
+    </script>
   </div>
 
 </div> <!-- end of container -->

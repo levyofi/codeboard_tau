@@ -9,6 +9,7 @@ var fs = require('fs'),
   importSrv = require('../services/importSrv.js');
 
 var importZipForUser = function(req, res) {
+  return res.status(403).json({message: 'Importing projects is disabled.'});
   // Prevent socket timeout for large zip imports (10 minutes)
   if (req.setTimeout) req.setTimeout(600000);
   if (res.setTimeout) res.setTimeout(600000);

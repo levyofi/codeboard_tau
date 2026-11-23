@@ -518,6 +518,33 @@ var createProjectForUser = function (req, res) {
 
 
 /**
+ * Clones an existing project for the authenticated user (must be Owner or TA of the source project).
+ * Assumes: valid projectId, user is authenticated, user is Owner or TA (mw.isOwnerOrTa)
+ */
+var cloneProject = function (req, res) {
+  var projectId = req.params.projectId;
+  var username = req.user.username;
+  var customProjectName = req.body && req.body.projectname ? req.body.projectname : null;
+
+  projectSrv.cloneProject(projectId, username, customProjectName)
+    .then(function (newProject) {
+      logSrv.addPageLog(logSrv.events.createProjectEvent(req, newProject.id));
+      res.json(201, {
+        message: 'Successfully cloned project.',
+        id: newProject.id,
+        projectname: newProject.projectname
+      });
+    })
+    .catch(function (err) {
+      console.error('Error cloning project:', err);
+      logSrv.addPageLog(logSrv.events.failedCreateProjectEvent(req));
+      var status = (err && err.statusCode) ? err.statusCode : 500;
+      res.json(status, {message: (err && err.msg) ? err.msg : 'Error while cloning the project.'});
+    });
+};
+
+
+/**
  * Updates a project that is identified through the :projectId in the URL.
  * @param req must have at least the properties 'files' with an array of files and 'project' that has information
  * about the 'lastUId'. Note that the function expects the files array to represent the full project. Files that
@@ -659,7 +686,7 @@ var getUserProjects = function (req, res) {
     // https://github.com/sequelize/sequelize/issues/1702
 
     db.User.find({
-      attributes: ['username', 'emailPublic', 'name', 'url', 'location', 'institution', 'imageUrl'],
+      attributes: ['id', 'username', 'emailPublic', 'name', 'url', 'location', 'institution', 'imageUrl'],
       where: {username: req.user.username},
       include: [
         {
@@ -682,45 +709,22 @@ var getUserProjects = function (req, res) {
     }).then(function (usr) {
         // it should be safe to assume that user!== null because otherwise the user would not be authenticated
         // thus we can directly create the object for returning
-
-        //console.log('Server sends: \n' + JSON.stringify(usr, null, 4));
-        res.json(200, usr);
+        var usrData = usr.toJSON();
+        usrData.isSelf = true;
+        var ownedIds = (usrData.ownerSet || []).map(function(p) { return p.id; });
+        return projectSrv.getTaProjectsForUser(usr.id, ownedIds)
+          .then(function (taProjects) {
+            usrData.taSet = taProjects || [];
+            res.json(200, usrData);
+          });
       }).error(function (err) {
         console.log(err);
         res.json(500, {message: 'Server error.'});
       });
   }
   else {
-    // only get the public information of the requested user
-    db.User.findAll(
-      {
-        where: {username: requestedUser},
-        attributes: ['username', 'emailPublic', 'name', 'url', 'location', 'institution', 'imageUrl'],
-        include: [
-          {
-            model: db.Project, where: {isPrivate: false}, required: false, as: 'ownerSet',
-            include: [
-              {model: db.User, as: 'ownerSet', attributes: ['username']}
-            ],
-            attributes: ['id', 'projectname', 'language', 'description', 'createdAt', 'isPrivate']
-          }
-        ]
-      })
-      .then(function (usr) {
-
-        if(usr.length > 0) {
-          //console.log('Server sends: \n' + JSON.stringify(usr[0], null, 4));
-          res.json(200, usr[0]);
-        }
-        else {
-          //console.log('User does not exist.')
-          res.json(404, {msg: 'The requested user does not exist'});
-        }
-      })
-      .error(function (err) {
-        console.log("Error retrieving user's project data: " + err);
-        res.json(500, {message: 'Server error.'});
-      });
+    // Users are not permitted to view other specific users' profiles or projects
+    res.send(401);
   }
 };
 
@@ -894,7 +898,7 @@ var runActionOnProject = function (req, res) {
     projectSrv
       .getAllHiddenFilesOfProject(projectId, false)
       .then(function (hiddenFileSet) {
-        req.body.files = projectSrv.getCombinedFiles(hiddenFileSet, req.body.files);
+        req.body.files = projectSrv.getCombinedFiles(hiddenFileSet, req.body.files, true);
         _runActionOnProject(req, res);
       })
       .catch(function(err) {
@@ -1228,27 +1232,54 @@ var initLtiSession = function (req, res) {
  * Assumes: a valid projectId in the route at :projectId
  */
 var createSubmission = function (req, res) {
+  var projectId = req.params.projectId;
+  var username = (req.isAuthenticated && req.isAuthenticated() && req.user) ? req.user.username : null;
 
-  // defines all the 'language' project types that are using dynamic languages
-  var _dynamicLanguageProjects = ['Python'];
-  // defines all the project types that use some testing framework and a language that needs compilation
-  var _testingProjectsCompiledLanguage = ['Haskell-HSpec', 'Java-JUnit'];
-  // defines all the project types that use some testing framework and use a dynamic languge
-  var _testingProjectsDynamicLanguage = ['Python-UnitTest'];
+  db.Project.find({
+    where: { id: projectId },
+    attributes: ['id', 'language', 'isSubmissionAllowed']
+  })
+  .then(function (prj) {
+    if (!prj) {
+      return res.json(404, { msg: 'Project not found.' });
+    }
 
-  if (_dynamicLanguageProjects.indexOf(req.body.language) !== -1) {
-    _createSubmissionForDynamicProject(req, res);
-  }
-  else if (_testingProjectsCompiledLanguage.indexOf(req.body.language) !== -1) {
-    _createSubmissionForTestProject(req, res);
-  }
-  else if (_testingProjectsDynamicLanguage.indexOf(req.body.language) !== -1) {
-    // at the moment we call the the same function for compiled and dynamic testing projects
-    _createSubmissionForTestProject(req, res);
-  }
-  else {
-    _createSubmissionForCompiledProject(req, res);
-  }
+    return projectSrv.isProjectStaff(projectId, username)
+      .then(function (isStaff) {
+        if (!prj.isSubmissionAllowed && !isStaff) {
+          return res.json(403, { msg: 'Submissions are disabled for this project.' });
+        }
+
+        // Enforce authoritative project language and userRole from the server (never trust client-supplied role)
+        req.body.language = prj.language;
+        req.body.userRole = isStaff ? 'owner' : 'user';
+
+        // defines all the 'language' project types that are using dynamic languages
+        var _dynamicLanguageProjects = ['Python'];
+        // defines all the project types that use some testing framework and a language that needs compilation
+        var _testingProjectsCompiledLanguage = ['Haskell-HSpec', 'Java-JUnit'];
+        // defines all the project types that use some testing framework and use a dynamic languge
+        var _testingProjectsDynamicLanguage = ['Python-UnitTest'];
+
+        if (_dynamicLanguageProjects.indexOf(req.body.language) !== -1) {
+          _createSubmissionForDynamicProject(req, res);
+        }
+        else if (_testingProjectsCompiledLanguage.indexOf(req.body.language) !== -1) {
+          _createSubmissionForTestProject(req, res);
+        }
+        else if (_testingProjectsDynamicLanguage.indexOf(req.body.language) !== -1) {
+          // at the moment we call the the same function for compiled and dynamic testing projects
+          _createSubmissionForTestProject(req, res);
+        }
+        else {
+          _createSubmissionForCompiledProject(req, res);
+        }
+      });
+  })
+  .catch(function (err) {
+    console.error('Error in createSubmission:', err);
+    res.json(500, { msg: 'Error while processing submission.' });
+  });
 };
 
 
@@ -1824,6 +1855,7 @@ module.exports = {
   putProjectSettings: putProjectSettings,
   deleteProject: deleteProject,
   createProjectForUser: createProjectForUser,
+  cloneProject: cloneProject,
   putProject: putProject,
   putProjectForUser: putProjectForUser,
   getUserProjects: getUserProjects,

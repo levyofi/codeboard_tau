@@ -427,6 +427,86 @@ var isLtiUserElseNextRoute = function(req, res, next) {
 };
 
 
+/**
+ * Checks if the caller is allowed to access the project (public project, authenticated Owner/TA/User, or valid LTI session).
+ * Assumes: :projectId is a valid project ID.
+ */
+var canAccessProject = function(req, res, next) {
+  var projectId = req.params.projectId;
+
+  projectSrv.isPublicProject(projectId)
+    .then(function(isPublic) {
+      if (isPublic) {
+        return true;
+      }
+
+      if (req.isAuthenticated && req.isAuthenticated() && req.user && req.user.username) {
+        var username = req.user.username;
+        return Promise.all([
+          projectSrv.isProjectStaff(projectId, username),
+          projectSrv.isProjectUser(projectId, username)
+        ]).then(function(results) {
+          if (results[0] || results[1]) {
+            return true;
+          }
+          return false;
+        });
+      }
+
+      return false;
+    })
+    .then(function(authorized) {
+      if (authorized) {
+        return next();
+      }
+
+      // Check LTI session data in body, query, or Referer URL query string
+      var ltiSessionId = null;
+      var ltiUserId = null;
+      var ltiNonce = null;
+
+      if (req.body && req.body.hasLtiData && req.body.ltiData) {
+        ltiSessionId = req.body.ltiData.ltiSessionId;
+        ltiUserId = req.body.ltiData.ltiUserId;
+        ltiNonce = req.body.ltiData.ltiNonce;
+      } else if (req.query && req.query.ltiSessionId && req.query.ltiUserId && req.query.ltiNonce) {
+        ltiSessionId = req.query.ltiSessionId;
+        ltiUserId = req.query.ltiUserId;
+        ltiNonce = req.query.ltiNonce;
+      } else if (req.headers && req.headers.referer) {
+        try {
+          var parsedRef = require('url').parse(req.headers.referer, true);
+          if (parsedRef && parsedRef.query && parsedRef.query.ltiSessionId && parsedRef.query.ltiUserId && parsedRef.query.ltiNonce) {
+            ltiSessionId = parsedRef.query.ltiSessionId;
+            ltiUserId = parsedRef.query.ltiUserId;
+            ltiNonce = parsedRef.query.ltiNonce;
+          }
+        } catch (e) {}
+      }
+
+      if (!ltiSessionId || !ltiUserId || !ltiNonce) {
+        return res.send(401);
+      }
+
+      return ltiSrv.isLtiAllowedForProject(projectId)
+        .then(function(isAllowed) {
+          if (!isAllowed) return false;
+          return ltiSrv.isValidLtiUserSession(ltiSessionId, ltiUserId, ltiNonce);
+        })
+        .then(function(isValidLti) {
+          if (isValidLti) {
+            return next();
+          }
+          return res.send(401);
+        });
+    })
+    .catch(function(err) {
+      console.error('Error in canAccessProject:', err);
+      res.send(500);
+    });
+};
+
+
 // export the functions
 exports.isAuth = isAuth;
 exports.isAuthElseNextRoute = isAuthElseNextRoute;
@@ -442,3 +522,4 @@ exports.isUserElseNextRoute = isUserElseNextRoute;
 exports.isOwnerOrUserElseNextRoute = isOwnerOrUserElseNextRoute;
 exports.isPublicProject = isPublicProject;
 exports.isLtiUserElseNextRoute = isLtiUserElseNextRoute;
+exports.canAccessProject = canAccessProject;

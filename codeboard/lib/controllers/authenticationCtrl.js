@@ -100,12 +100,13 @@ var resetPassword = function (req, res) {
 
           return usr.save()
             .then(function() {
-              var host = req.get('host') || 'codeboard.lifetau.cc';
-              var protocol = req.headers['x-forwarded-proto'] || req.protocol || 'https';
-              if (host.indexOf('codeboard.lifetau.cc') !== -1) {
-                protocol = 'https';
+              var rawHost = (req.get('host') || '').toLowerCase().trim();
+              var allowedLocalHosts = ['localhost:3000', 'localhost:3080', '127.0.0.1:3000', '127.0.0.1:3080'];
+              var baseUrl = 'https://codeboard.lifetau.cc';
+              if (allowedLocalHosts.indexOf(rawHost) !== -1) {
+                baseUrl = 'http://' + rawHost;
               }
-              var resetUrl = protocol + '://' + host + '/passwordreset/' + token;
+              var resetUrl = baseUrl + '/passwordreset/' + token;
 
               return mailSrv.sendResetPasswordLinkMail(usr.email, resetUrl);
             })

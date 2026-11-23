@@ -28,8 +28,7 @@
       <ul style="list-style-type: none;">
         <li ng-repeat="elem in filteredData = (submissionData | filter:{username: usernameFilter} | orderBy: 'username')" style="padding: 15px;">
           <h4>
-            <a ng-href="/users/{{elem.username}}" ng-if="elem.username !== '#anonymous'">{{elem.username}}</a>
-            <span ng-if="elem.username === '#anonymous'">{{elem.username}}</span>
+            <span>{{elem.username}}</span>
             ({{elem.submissions.length}})
           </h4>
           <table class="table table-condensed table-hover">

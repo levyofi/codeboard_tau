@@ -583,30 +583,53 @@ var getAllHiddenFilesOfProject = function(projectId, includeHiddenFolders) {
  * @param userFiles the files send by the user
  * @return {*} and array of files were elements are object in the form {'filename':'xx', 'content':'yy'}
  */
-var getCombinedFiles = function(hiddenFiles, userFiles) {
+var getCombinedFiles = function(hiddenFiles, userFiles, allowUserOverride) {
   var result = (userFiles || []).slice();
 
-  // Track existing filenames to prevent duplicate entries
-  var existingFilenames = {};
-  for (var j = 0; j < result.length; j++) {
-    var ufn = result[j].filename || '';
-    existingFilenames[ufn] = true;
-    var baseName = ufn.split('/').pop();
-    existingFilenames[baseName] = true;
+  if (allowUserOverride) {
+    // Owner/TA mode: userFiles already contain IDE files (including any unsaved edits to hidden files)
+    var existingFilenames = {};
+    for (var j = 0; j < result.length; j++) {
+      var ufn = result[j].filename || '';
+      existingFilenames[ufn] = true;
+      var baseName = ufn.split('/').pop();
+      existingFilenames[baseName] = true;
+    }
+
+    for (var i = 0; i < hiddenFiles.length; i++) {
+      var f = hiddenFiles[i];
+      if (f.isFolder === false) {
+        var fullPath = (f.path ? f.path + '/' : '') + f.filename;
+        if (!existingFilenames[fullPath] && !existingFilenames[f.filename]) {
+          result.push({filename: fullPath, content: f.content});
+        }
+      }
+    }
+    return result;
   }
 
-  // Add hidden files only if not already present in userFiles
-  for(var i = 0; i < hiddenFiles.length; i++) {
-    var f = hiddenFiles[i];
-    if(f.isFolder === false) {
-      var fullPath = (f.path ? f.path + '/' : '') + f.filename;
-      if (!existingFilenames[fullPath] && !existingFilenames[f.filename]) {
-        result.push({filename: fullPath, content: f.content});
-      }
+  // Student/Submission mode: authoritative hidden files from DB must overwrite any colliding student files
+  var hiddenByPath = {};
+  var hiddenByName = {};
+  var hiddenEntries = [];
+
+  for (var k = 0; k < hiddenFiles.length; k++) {
+    var hf = hiddenFiles[k];
+    if (hf.isFolder === false) {
+      var hFullPath = (hf.path ? hf.path + '/' : '') + hf.filename;
+      hiddenByPath[hFullPath] = true;
+      hiddenByName[hf.filename] = true;
+      hiddenEntries.push({filename: hFullPath, content: hf.content});
     }
   }
 
-  return result;
+  var filteredUserFiles = result.filter(function(uf) {
+    var ufn = uf.filename || '';
+    var uBase = ufn.split('/').pop();
+    return !hiddenByPath[ufn] && !hiddenByName[uBase];
+  });
+
+  return filteredUserFiles.concat(hiddenEntries);
 };
 
 
@@ -787,6 +810,156 @@ var recalculateUniqueIds = function(_fileArray) {
   return {fileSet: fileArray, lastUId: uniqueId};
 };
 
+
+/**
+ * Clones an existing project (including all files and settings) and sets usernameOfCloner as owner.
+ * @param projectId the id of the source project to clone
+ * @param usernameOfCloner the username of the user who will own the cloned project
+ * @param customProjectName optional custom name for the cloned project
+ * @returns {Promise} resolves to the newly created project instance
+ */
+var cloneProject = function(projectId, usernameOfCloner, customProjectName) {
+  var _newPrj = null;
+  var _sourceFiles = [];
+
+  return isProjectStaff(projectId, usernameOfCloner)
+    .then(function(isStaff) {
+      if (!isStaff) {
+        return Promise.reject({statusCode: 403, msg: 'Forbidden: Only project Owners and TAs can clone this project.'});
+      }
+
+      return db.Project
+        .find({
+          where: {id: projectId},
+          include: [
+            {model: db.File, as: 'fileSet'}
+          ]
+        });
+    })
+    .then(function(sourcePrj) {
+      if (!sourcePrj) {
+        return Promise.reject({statusCode: 404, msg: 'Source project not found.'});
+      }
+
+      _sourceFiles = sourcePrj.fileSet || [];
+      var clonedName = (customProjectName && typeof customProjectName === 'string' && customProjectName.trim().length > 0)
+        ? customProjectName.trim()
+        : (sourcePrj.projectname + ' (Copy)');
+
+      var newPrjData = {
+        projectname: clonedName,
+        language: sourcePrj.language,
+        description: sourcePrj.description,
+        lastUId: sourcePrj.lastUId,
+        code: sourcePrj.code,
+        isPrivate: sourcePrj.isPrivate,
+        isSubmissionAllowed: sourcePrj.isSubmissionAllowed,
+        isTimeRestricted: sourcePrj.isTimeRestricted,
+        timeRestricitonStart: sourcePrj.timeRestricitonStart,
+        timeRestrictionEnd: sourcePrj.timeRestrictionEnd,
+        isLtiAllowed: sourcePrj.isLtiAllowed,
+        ltiKey: sourcePrj.ltiKey,
+        ltiSecret: sourcePrj.ltiSecret
+      };
+
+      return db.Project.create(newPrjData);
+    })
+    .then(function(newPrj) {
+      _newPrj = newPrj;
+
+      var filePromises = [];
+      for (var i = 0; i < _sourceFiles.length; i++) {
+        var f = _sourceFiles[i];
+        filePromises.push(
+          db.File.create({
+            filename: f.filename,
+            path: f.path,
+            uniqueId: f.uniqueId,
+            parentUId: f.parentUId,
+            isFolder: f.isFolder,
+            content: f.content,
+            isHidden: Boolean(f.isHidden)
+          })
+        );
+      }
+
+      return Promise.all(filePromises);
+    })
+    .then(function(createdFiles) {
+      return _newPrj.setFileSet(createdFiles);
+    })
+    .then(function() {
+      return db.User.find({where: {username: usernameOfCloner}});
+    })
+    .then(function(user) {
+      if (!user) {
+        return Promise.reject({statusCode: 404, msg: 'User not found.'});
+      }
+      return _newPrj.setOwnerSet([user])
+        .then(function() {
+          // Auto-assign TAs for this instructor (Solution 1)
+          return db.InstructorTa.findAll({where: {instructorId: user.id}})
+            .then(function(instructorTas) {
+              if (instructorTas && instructorTas.length > 0) {
+                var taIds = instructorTas.map(function(it) { return it.taId; });
+                return db.User.findAll({where: {id: {in: taIds}}})
+                  .then(function(taUsers) {
+                    return _newPrj.setTaSet(taUsers);
+                  });
+              }
+            })
+            .catch(function(err) {
+              console.log('Error auto-assigning TAs in cloneProject:', err);
+            });
+        });
+    })
+    .then(function() {
+      return _newPrj;
+    });
+};
+
+
+/**
+ * Returns all projects where the given userId is a TA (directly in ProjectsTAs or via InstructorTas),
+ * excluding any project IDs passed in excludeProjectIds.
+ */
+var getTaProjectsForUser = function(userId, excludeProjectIds) {
+  var sql =
+    'SELECT DISTINCT pId FROM (' +
+    '  SELECT ProjectId as pId FROM ProjectsTAs WHERE UserId = ? ' +
+    '  UNION ' +
+    '  SELECT po.ProjectId as pId FROM ProjectsOwners po ' +
+    '  INNER JOIN InstructorTas it ON po.UserId = it.instructorId ' +
+    '  WHERE it.taId = ?' +
+    ') as taProjects';
+
+  return db.sequelize.query(sql, { replacements: [userId, userId], raw: true })
+    .then(function(res) {
+      var rows = (Array.isArray(res) && Array.isArray(res[0])) ? res[0] : res;
+      var ids = (rows || []).map(function(r) { return r.pId; });
+      if (excludeProjectIds && excludeProjectIds.length > 0) {
+        var excludeMap = {};
+        excludeProjectIds.forEach(function(id) { excludeMap[id] = true; });
+        ids = ids.filter(function(id) { return !excludeMap[id]; });
+      }
+      if (ids.length === 0) {
+        return [];
+      }
+      return db.Project.findAll({
+        where: { id: { in: ids } },
+        include: [
+          { model: db.User, as: 'ownerSet', attributes: ['username'] }
+        ],
+        attributes: ['id', 'projectname', 'language', 'description', 'createdAt', 'isPrivate']
+      });
+    })
+    .catch(function(err) {
+      console.error('Error in getTaProjectsForUser:', err);
+      return [];
+    });
+};
+
+
 // export the service functions
 exports.isValidProjectId = isValidProjectId;
 exports.isPublicProject = isPublicProject;
@@ -812,4 +985,5 @@ exports.getCombinedFiles = getCombinedFiles;
 exports.getShortProjectDescription = getShortProjectDescription;
 exports.recalculateUniqueIds = recalculateUniqueIds;
 exports.partitionFilesByVisibility = partitionFilesByVisibility;
-
+exports.cloneProject = cloneProject;
+exports.getTaProjectsForUser = getTaProjectsForUser;

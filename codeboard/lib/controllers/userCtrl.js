@@ -62,8 +62,18 @@ var createUser = function(req, res) {
 
       logSrv.addPageLog(logSrv.events.createUserEvent(req));
 
-      // send the response with the created user data
-      res.status(200).json(user);
+      // send the response with safe created user data (excluding password hash, salt, reset tokens)
+      res.status(200).json({
+        id: user.id,
+        username: user.username,
+        email: user.email,
+        emailPublic: user.emailPublic,
+        name: user.name,
+        url: user.url,
+        location: user.location,
+        institution: user.institution,
+        imageUrl: user.imageUrl
+      });
       responseAlreadySend = true;
 
       return user;
@@ -170,22 +180,35 @@ var getUserSettings = function(req, res) {
 
 var putUserSettings = function(req, res) {
 
-  var userName = req.params.username;
+  var userName = req.user.username;
+  var allowedFields = ['email', 'emailPublic', 'name', 'url', 'location', 'institution'];
 
   db.User.find({where: {username: userName}}).then(function(user) {
     if(user === null) {
       res.json(404, {message: 'User ' + userName + ' does not exist'});
     }
     else {
-      for(var property in req.body) {
-        //TODO: we need to check if we only have the properties we're interested in.
-        user[property] = req.body[property];
+      for (var i = 0; i < allowedFields.length; i++) {
+        var field = allowedFields[i];
+        if (req.body && Object.prototype.hasOwnProperty.call(req.body, field)) {
+          user[field] = req.body[field];
+        }
       }
 
       user.save()
        .then(function(aUser) {
           logSrv.addPageLog(logSrv.events.updateUserProfileEvent(req));
-          res.send(aUser);
+          res.json(200, {
+            id: aUser.id,
+            username: aUser.username,
+            email: aUser.email,
+            emailPublic: aUser.emailPublic,
+            name: aUser.name,
+            url: aUser.url,
+            location: aUser.location,
+            institution: aUser.institution,
+            imageUrl: aUser.imageUrl
+          });
         })
         .catch(function(err) {
           res.json(500, {msg: 'Error updating the user settings.'});

@@ -5,6 +5,7 @@ var fs = require('fs');
 var config = require('../config/config');
 var mongoose = require('mongoose');
 var mantraSrv = require('./mantraSrv.js');
+var projectSrv = require('./projectSrv.js');
 var db = require('../models');
 
 // Configuration
@@ -85,7 +86,8 @@ function isLikelyNonPython(code) {
 }
 
 /**
- * Loads project python file (defaults to targetFilename or main.py) from the database
+ * Loads project python file (defaults to targetFilename or main.py) from the database.
+ * Strictly filters out hidden files and files inside hidden folders so students cannot read hidden test/solution files via AI.
  */
 function getProjectFileContent(projectId, filename) {
   filename = (filename && filename.toLowerCase().endsWith('.py')) ? filename : 'main.py';
@@ -94,14 +96,15 @@ function getProjectFileContent(projectId, filename) {
     include: [{ model: db.File, as: 'fileSet' }]
   }).then(function(prj) {
     if (!prj || !prj.fileSet) return '';
-    for (var i = 0; i < prj.fileSet.length; i++) {
-      if (prj.fileSet[i].filename === filename && prj.fileSet[i].content && !isLikelyNonPython(prj.fileSet[i].content)) {
-        return prj.fileSet[i].content;
+    var visibleFiles = projectSrv.partitionFilesByVisibility(prj.fileSet).visible;
+    for (var i = 0; i < visibleFiles.length; i++) {
+      if (visibleFiles[i].filename === filename && visibleFiles[i].content && !isLikelyNonPython(visibleFiles[i].content)) {
+        return visibleFiles[i].content;
       }
     }
-    for (var j = 0; j < prj.fileSet.length; j++) {
-      if (prj.fileSet[j].filename === 'main.py' && prj.fileSet[j].content) {
-        return prj.fileSet[j].content;
+    for (var j = 0; j < visibleFiles.length; j++) {
+      if (visibleFiles[j].filename === 'main.py' && visibleFiles[j].content) {
+        return visibleFiles[j].content;
       }
     }
     return '';
@@ -1884,16 +1887,17 @@ function executePythonSlice(projectId, code, lineNumber, targetFilename, clientF
         }
       }
       if ((!code || isLikelyNonPython(code)) && prj.fileSet) {
-        for (var i = 0; i < prj.fileSet.length; i++) {
-          if (prj.fileSet[i].filename === targetFilename && prj.fileSet[i].content && !isLikelyNonPython(prj.fileSet[i].content)) {
-            code = prj.fileSet[i].content;
+        var visibleFiles = projectSrv.partitionFilesByVisibility(prj.fileSet).visible;
+        for (var i = 0; i < visibleFiles.length; i++) {
+          if (visibleFiles[i].filename === targetFilename && visibleFiles[i].content && !isLikelyNonPython(visibleFiles[i].content)) {
+            code = visibleFiles[i].content;
             break;
           }
         }
         if (!code || isLikelyNonPython(code)) {
-          for (var j = 0; j < prj.fileSet.length; j++) {
-            if (prj.fileSet[j].filename === 'main.py' && prj.fileSet[j].content) {
-              code = prj.fileSet[j].content;
+          for (var j = 0; j < visibleFiles.length; j++) {
+            if (visibleFiles[j].filename === 'main.py' && visibleFiles[j].content) {
+              code = visibleFiles[j].content;
               targetFilename = 'main.py';
               break;
             }

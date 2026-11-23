@@ -1,7 +1,7 @@
 <div ng-include="'partials/navbar.html'"></div>
 
 
-<div class="container">
+<div class="container" ng-show="user">
 
   <div class="row">
     <div class="col-md-8 col-md-offset-3">
@@ -49,7 +49,7 @@
     <div class="row" ng-show="currentUserIsSelf">
       <div class="col-md-12">
         <a class="btn btn-success" id="userProjects_createProject" href="/projects/new">Create new project</a>
-        <button class="btn btn-primary" id="userProjects_importProject" ng-click="showImportSection = !showImportSection">
+        <button class="btn btn-primary" id="userProjects_importProject" ng-if="false" ng-click="showImportSection = !showImportSection">
           <span class="glyphicon glyphicon-import"></span> Import projects (.zip)
         </button>
         <a class="btn btn-info" href="/assign-roles" ng-show="canManageRoles"><span class="glyphicon glyphicon-user"></span> Assign Roles</a>
@@ -57,8 +57,8 @@
       </div>
     </div>
 
-    <!-- Import projects section -->
-    <div class="row" ng-show="currentUserIsSelf && showImportSection" style="margin-top: 15px;">
+    <!-- Import projects section (disabled) -->
+    <div class="row" ng-if="false" ng-show="currentUserIsSelf && showImportSection" style="margin-top: 15px;">
       <div class="col-md-12">
         <div class="panel panel-info">
           <div class="panel-heading">
@@ -138,135 +138,283 @@
       </div>
     </div>
 
-  <div class="row" ng-show="ownerSet.length > 0">
-    <div class="col-md-12">
-      <div class="page-header">
-        <h1>Owns projects</h1>
-      </div>
-
-
-      <div class="panel panel-default" ng-repeat="prj in ownerSet">
-        <div class="panel-heading">
-          <h3 class="panel-title"><a ng-href="/projects/{{prj.id}}/summary">{{prj.projectname}}</a></h3>
+    <!-- Clone success alert banner -->
+    <div class="row" ng-show="cloneSuccessBanner" style="margin-top: 15px;">
+      <div class="col-md-12">
+        <div class="alert alert-success alert-dismissible" role="alert" style="margin-bottom: 0;">
+          <button type="button" class="close" ng-click="cloneSuccessBanner = null">&times;</button>
+          <span class="glyphicon glyphicon-ok-circle"></span>
+          <strong>Project cloned!</strong> Created
+          <a ng-href="/projects/{{cloneSuccessBanner.id}}/summary" class="alert-link">{{cloneSuccessBanner.projectname}}</a>
+          (ID: <code>{{cloneSuccessBanner.id}}</code>) under your <strong>Owned Projects</strong>.
+          <div class="pull-right" style="margin-top: -4px;">
+            <a class="btn btn-xs btn-success" ng-href="/projects/{{cloneSuccessBanner.id}}">Open in IDE</a>
+            <a class="btn btn-xs btn-default" ng-href="/projects/{{cloneSuccessBanner.id}}/settings">Settings</a>
+            <button type="button" class="btn btn-xs btn-primary" ng-show="activeTab !== 'owned'" ng-click="setActiveTab('owned')">View in Owned Projects</button>
+          </div>
         </div>
-        <div class="panel-body">
+      </div>
+    </div>
+
+    <!-- Navigation Tabs & Filter Bar -->
+    <div class="row" style="margin-top: 25px;" ng-show="ownerSet.length > 0 || taSet.length > 0 || userSet.length > 0">
+      <div class="col-md-12">
+        <ul class="nav nav-tabs" role="tablist" style="margin-bottom: 20px;">
+          <li role="presentation" ng-class="{'active': activeTab === 'owned'}" ng-show="ownerSet.length > 0 || currentUserIsSelf">
+            <a href="" ng-click="setActiveTab('owned')">
+              <span class="glyphicon glyphicon-star" style="color: #f0ad4e;"></span>
+              Owned Projects
+              <span class="badge" style="margin-left: 5px; background-color: #5cb85c;">{{ownerSet.length}}</span>
+            </a>
+          </li>
+          <li role="presentation" ng-class="{'active': activeTab === 'ta'}" ng-show="currentUserIsSelf && (taSet.length > 0 || canManageRoles)">
+            <a href="" ng-click="setActiveTab('ta')">
+              <span class="glyphicon glyphicon-education" style="color: #5bc0de;"></span>
+              TA'd Projects
+              <span class="badge" style="margin-left: 5px; background-color: #5bc0de;">{{taSet.length}}</span>
+            </a>
+          </li>
+          <li role="presentation" ng-class="{'active': activeTab === 'used'}" ng-show="userSet.length > 0">
+            <a href="" ng-click="setActiveTab('used')">
+              <span class="glyphicon glyphicon-folder-open"></span>
+              Used Projects
+              <span class="badge" style="margin-left: 5px;">{{userSet.length}}</span>
+            </a>
+          </li>
+        </ul>
+
+        <!-- Search & View Mode Controls -->
+        <div class="well well-sm" style="background-color: #f8f9fa; border-color: #e9ecef; margin-bottom: 20px;">
           <div class="row">
             <div class="col-md-6">
-              <label>Description</label>
-              <p style="white-space: pre-line;">{{prj.description}}</p>
-            </div>
-            <div class="col-md-2 col-md-offset-1">
-              <label>Language</label>
-              <p>{{prj.language}}</p>
-            </div>
-            <div class="col-md-2">
-              <label>Created</label>
-              <p>{{prj.createdAt | date}}</p>
-            </div>
-          </div>
-          <div class="row" ng-show="prj.isPrivate">
-            <div class="col-md-12">
-              <label>Access control</label>
-              <div class="checkbox">
-                <label>
-                  <input type="checkbox" ng-disabled="true" ng-checked="prj.isPrivate"> Private project
-                </label>
+              <div class="input-group">
+                <span class="input-group-addon"><span class="glyphicon glyphicon-search"></span></span>
+                <input type="text" class="form-control" placeholder="Search {{getActiveTabTitle()}} by name, ID, language, description, or owner..." ng-model="projectSearchQuery">
+                <span class="input-group-btn" ng-show="projectSearchQuery">
+                  <button class="btn btn-default" type="button" ng-click="projectSearchQuery = ''" title="Clear search">
+                    <span class="glyphicon glyphicon-remove"></span>
+                  </button>
+                </span>
               </div>
             </div>
-          </div>
-          <div class="row">
-            <div class="col-md-12">
-              <label>Owners</label>
-              <p>
-                <span ng-repeat="owner in prj.ownerSet"><a href="/users/{{owner.username}}">{{owner.username}}</a> </span>
-              </p>
+            <div class="col-md-3">
+              <select class="form-control" ng-model="privacyFilter">
+                <option value="all">All visibility (Public &amp; Private)</option>
+                <option value="public">Public only</option>
+                <option value="private">Private only</option>
+              </select>
             </div>
-          </div>
-          <div class="row">
-            <div class="col-md-12">
-              <label>Share</label>
-              <p>
-                <a href="/projects/{{prj.id}}">https://codeboard.lifetau.cc/projects/{{prj.id}}</a>
-              </p>
-            </div>
-          </div>
-          <div class="row">
-            <div class="col-md-12">
-              <a class="btn btn-default" href="/projects/{{prj.id}}" role="button">Open in IDE</a>
-              <div class="btn-group pull-right" role="group">
-                <a ng-show="currentUserIsSelf" href="/projects/{{prj.id}}/settings" role="button" class="btn btn-default" title="Edit project settings"><span class="glyphicon glyphicon-wrench"></span></a>
-                <a ng-show="currentUserIsSelf" href="/projects/{{prj.id}}/stats" role="button" class="btn btn-default" title="Show project statistics"><span class="glyphicon glyphicon-stats"></span></a>
-                <a ng-show="currentUserIsSelf" href="/projects/{{prj.id}}/userprojects" role="button" class="btn btn-default" title="Show user versions of project"><span class="glyphicon glyphicon-user"></span></a>
-                <a ng-show="currentUserIsSelf" href="/projects/{{prj.id}}/submissions" role="button" class="btn btn-default" title="Show project submissions"><span class="glyphicon glyphicon-education"></span></a>
+            <div class="col-md-3 text-right">
+              <div class="btn-group" role="group" aria-label="View mode">
+                <button type="button" class="btn btn-default" ng-class="{'active btn-primary': viewMode === 'table'}" ng-click="viewMode = 'table'" title="Compact table view">
+                  <span class="glyphicon glyphicon-th-list"></span> Table
+                </button>
+                <button type="button" class="btn btn-default" ng-class="{'active btn-primary': viewMode === 'cards'}" ng-click="viewMode = 'cards'" title="Detailed card view">
+                  <span class="glyphicon glyphicon-th-large"></span> Cards
+                </button>
               </div>
             </div>
           </div>
         </div>
       </div>
     </div>
-  </div>
 
-  <div class="row" ng-show="userSet.length > 0">
-    <div class="col-md-12">
-      <div class="page-header">
-        <h1>Uses projects</h1>
-      </div>
-
-
-      <div class="panel panel-default" ng-repeat="prj in userSet">
-        <div class="panel-heading">
-          <h3 class="panel-title"><a ng-href="/projects/{{prj.id}}/summary">{{prj.projectname}}</a></h3>
+    <!-- Empty state when user has no projects at all -->
+    <div class="row" ng-show="ownerSet.length === 0 && taSet.length === 0 && userSet.length === 0" style="margin-top: 25px;">
+      <div class="col-md-12">
+        <div class="well text-center text-muted" style="padding: 40px;">
+          <h4>No projects found for {{user.username}}.</h4>
+          <p ng-show="currentUserIsSelf">Click <strong>Create new project</strong> above to create your first project.</p>
         </div>
-        <div class="panel-body">
-          <div class="row">
-            <div class="col-md-6">
-              <label>Description</label>
-              <p>{{prj.description}}</p>
-            </div>
-            <div class="col-md-2 col-md-offset-1">
-              <label>Language</label>
-              <p>{{prj.language}}</p>
-            </div>
-            <div class="col-md-2">
-              <label>Created</label>
-              <p>{{prj.createdAt | date}}</p>
-            </div>
+      </div>
+    </div>
+
+    <!-- Empty state for current tab / search filter -->
+    <div class="row" ng-show="(ownerSet.length > 0 || taSet.length > 0 || userSet.length > 0) && getFilteredProjects().length === 0">
+      <div class="col-md-12">
+        <div class="well text-center text-muted" style="padding: 35px;">
+          <span class="glyphicon glyphicon-folder-close" style="font-size: 28px; margin-bottom: 10px;"></span>
+          <h4 ng-if="!projectSearchQuery && privacyFilter === 'all' && activeTab === 'owned'">You do not own any projects yet.</h4>
+          <p ng-if="!projectSearchQuery && privacyFilter === 'all' && activeTab === 'owned' && taSet.length > 0">
+            You are a TA on <strong>{{taSet.length}}</strong> project(s). Switch to the <a href="" ng-click="setActiveTab('ta')"><strong>TA'd Projects</strong></a> tab to view or clone them into your account!
+          </p>
+          <h4 ng-if="!projectSearchQuery && privacyFilter === 'all' && activeTab === 'ta'">You are not assigned as a TA on any projects yet.</h4>
+          <h4 ng-if="projectSearchQuery || privacyFilter !== 'all'">No projects in <strong>{{getActiveTabTitle()}}</strong> match your filter.</h4>
+          <button ng-if="projectSearchQuery || privacyFilter !== 'all'" class="btn btn-default btn-sm" ng-click="projectSearchQuery = ''; privacyFilter = 'all'">Reset filters</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- COMPACT TABLE VIEW -->
+    <div class="row" ng-show="viewMode === 'table' && getFilteredProjects().length > 0">
+      <div class="col-md-12">
+        <div class="panel panel-default">
+          <div class="panel-heading clearfix">
+            <span class="panel-title pull-left" style="font-size: 15px; line-height: 24px;">
+              <strong>{{getActiveTabTitle()}}</strong>
+              <span class="text-muted" style="font-size: 13px; margin-left: 6px;">
+                (Showing {{getFilteredProjects().length}} of {{getActiveList().length}})
+              </span>
+            </span>
           </div>
-          <div class="row" ng-show="prj.isPrivate">
-            <div class="col-md-12">
-              <label>Access control</label>
-              <div class="checkbox">
-                <label>
-                  <input type="checkbox" ng-disabled="true" ng-checked="prj.isPrivate"> Private project
-                </label>
+          <div class="table-responsive">
+            <table class="table table-hover table-striped" style="margin-bottom: 0; vertical-align: middle;">
+              <thead>
+                <tr>
+                  <th style="width: 80px;">ID</th>
+                  <th>Project</th>
+                  <th style="width: 250px; text-align: right;">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr ng-repeat="prj in getFilteredProjects()">
+                  <td style="vertical-align: middle;"><code>{{prj.id}}</code></td>
+                  <td style="vertical-align: middle; padding-top: 10px; padding-bottom: 10px;">
+                    <div style="margin-bottom: 4px;">
+                      <strong style="font-size: 15px; word-break: break-word;">
+                        <a ng-href="/projects/{{prj.id}}/summary">{{prj.projectname}}</a>
+                      </strong>
+                    </div>
+                    <div style="font-size: 12px; color: #666;">
+                      <span class="label label-default" style="margin-right: 6px;">{{prj.language}}</span>
+                      <span ng-if="prj.isPrivate" class="label label-warning" style="margin-right: 6px;"><span class="glyphicon glyphicon-lock"></span> Private</span>
+                      <span ng-if="!prj.isPrivate" class="label label-success" style="margin-right: 6px;">Public</span>
+                      <span style="margin-right: 8px;">
+                        &bull; Owner:
+                        <span ng-repeat="owner in prj.ownerSet">
+                          {{owner.username}}<span ng-if="!$last">, </span>
+                        </span>
+                      </span>
+                      <span>&bull; Created {{prj.createdAt | date:'mediumDate'}}</span>
+                    </div>
+                    <div ng-if="prj.description" class="text-muted" style="font-size: 12px; margin-top: 4px; max-width: 680px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="{{prj.description}}">
+                      {{prj.description}}
+                    </div>
+                  </td>
+                  <td style="vertical-align: middle; text-align: right; white-space: nowrap;">
+                    <a class="btn btn-sm btn-primary" ng-href="/projects/{{prj.id}}" role="button" title="Open in IDE">
+                      <span class="glyphicon glyphicon-play"></span> IDE
+                    </a>
+                    <div class="btn-group btn-group-sm" role="group" ng-show="currentUserIsSelf && (activeTab === 'owned' || activeTab === 'ta')" style="margin-left: 4px;">
+                      <button type="button" class="btn btn-default" ng-click="openCloneModal(prj)" title="Clone project">
+                        <span class="glyphicon glyphicon-duplicate"></span> Clone
+                      </button>
+                      <a ng-if="activeTab === 'owned'" ng-href="/projects/{{prj.id}}/settings" role="button" class="btn btn-default" title="Edit project settings">
+                        <span class="glyphicon glyphicon-wrench"></span>
+                      </a>
+                      <a ng-href="/projects/{{prj.id}}/stats" role="button" class="btn btn-default" title="Show project statistics">
+                        <span class="glyphicon glyphicon-stats"></span>
+                      </a>
+                      <a ng-href="/projects/{{prj.id}}/userprojects" role="button" class="btn btn-default" title="Show user versions of project">
+                        <span class="glyphicon glyphicon-user"></span>
+                      </a>
+                      <a ng-href="/projects/{{prj.id}}/submissions" role="button" class="btn btn-default" title="Show project submissions">
+                        <span class="glyphicon glyphicon-education"></span>
+                      </a>
+                    </div>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- DETAILED CARDS VIEW -->
+    <div class="row" ng-show="viewMode === 'cards' && getFilteredProjects().length > 0">
+      <div class="col-md-12">
+        <div class="panel panel-default" ng-repeat="prj in getFilteredProjects()">
+          <div class="panel-heading">
+            <h3 class="panel-title">
+              <a ng-href="/projects/{{prj.id}}/summary">{{prj.projectname}}</a>
+              <small class="text-muted" style="margin-left: 6px;">(#{{prj.id}})</small>
+              <span ng-if="activeTab === 'owned'" class="label label-success pull-right" style="font-size: 12px;">Owner</span>
+              <span ng-if="activeTab === 'ta'" class="label label-info pull-right" style="font-size: 12px;">TA</span>
+            </h3>
+          </div>
+          <div class="panel-body">
+            <div class="row">
+              <div class="col-md-6">
+                <label>Description</label>
+                <p style="white-space: pre-line;">{{prj.description}}</p>
+              </div>
+              <div class="col-md-2 col-md-offset-1">
+                <label>Language</label>
+                <p>{{prj.language}}</p>
+              </div>
+              <div class="col-md-2">
+                <label>Created</label>
+                <p>{{prj.createdAt | date}}</p>
               </div>
             </div>
-          </div>
-          <div class="row">
-            <div class="col-md-12">
-              <label>Owners</label>
-              <p>
-                <span ng-repeat="owner in prj.ownerSet"><a href="/users/{{owner.username}}">{{owner.username}}</a> </span>
-              </p>
+            <div class="row" ng-show="prj.isPrivate">
+              <div class="col-md-12">
+                <label>Access control</label>
+                <div class="checkbox">
+                  <label>
+                    <input type="checkbox" ng-disabled="true" ng-checked="prj.isPrivate"> Private project
+                  </label>
+                </div>
+              </div>
             </div>
-          </div>
-          <div class="row">
-            <div class="col-md-12">
-              <label>Share</label>
-              <p>
-                <a href="/projects/{{prj.id}}">https://codeboard.lifetau.cc/projects/{{prj.id}}</a>
-              </p>
+            <div class="row">
+              <div class="col-md-12">
+                <label>Owners</label>
+                <p>
+                  <span ng-repeat="owner in prj.ownerSet">{{owner.username}}<span ng-if="!$last">, </span></span>
+                </p>
+              </div>
             </div>
-          </div>
-          <div class="row">
-            <div class="col-md-12">
-              <!--<a class="btn btn-default" href="/projects/{{prj.id}}/summary" role="button">Show summary</a>-->
-              <a class="btn btn-default" href="/projects/{{prj.id}}" role="button">Open in IDE</a>
+            <div class="row">
+              <div class="col-md-12">
+                <label>Share</label>
+                <p>
+                  <a href="/projects/{{prj.id}}">https://codeboard.lifetau.cc/projects/{{prj.id}}</a>
+                </p>
+              </div>
+            </div>
+            <div class="row">
+              <div class="col-md-12">
+                <a class="btn btn-default" href="/projects/{{prj.id}}" role="button">Open in IDE</a>
+                <div class="btn-group pull-right" role="group" ng-show="currentUserIsSelf && (activeTab === 'owned' || activeTab === 'ta')">
+                  <button type="button" class="btn btn-default" ng-click="openCloneModal(prj)" title="Clone project"><span class="glyphicon glyphicon-duplicate"></span> Clone</button>
+                  <a ng-if="activeTab === 'owned'" href="/projects/{{prj.id}}/settings" role="button" class="btn btn-default" title="Edit project settings"><span class="glyphicon glyphicon-wrench"></span></a>
+                  <a href="/projects/{{prj.id}}/stats" role="button" class="btn btn-default" title="Show project statistics"><span class="glyphicon glyphicon-stats"></span></a>
+                  <a href="/projects/{{prj.id}}/userprojects" role="button" class="btn btn-default" title="Show user versions of project"><span class="glyphicon glyphicon-user"></span></a>
+                  <a href="/projects/{{prj.id}}/submissions" role="button" class="btn btn-default" title="Show project submissions"><span class="glyphicon glyphicon-education"></span></a>
+                </div>
+              </div>
             </div>
           </div>
         </div>
       </div>
     </div>
+
+
+  <!-- Modal for cloning a project -->
+  <div>
+    <script type="text/ng-template" id="CloneProjectModalContent.html">
+      <div class="modal-header">
+        <h3 class="modal-title"><span class="glyphicon glyphicon-duplicate"></span> Clone Project</h3>
+      </div>
+      <div class="modal-body">
+        <p>Create a full copy of <strong>{{sourceProjectName}}</strong> (including all files, hidden files, and settings) under your account.</p>
+        <div class="form-group">
+          <label for="cloneProjectNameInput">New project name</label>
+          <input type="text" class="form-control" id="cloneProjectNameInput" ng-model="cloneData.projectname" ng-enter="ok()" required autofocus>
+        </div>
+        <div ng-show="cloneError" class="alert alert-danger" style="margin-bottom: 0;">
+          {{cloneError}}
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-primary" ng-click="ok()" ng-disabled="cloning || !cloneData.projectname.trim()">
+          <span class="glyphicon glyphicon-duplicate"></span> {{cloning ? 'Cloning...' : 'Clone project'}}
+        </button>
+        <button class="btn btn-default" ng-click="cancel()" ng-disabled="cloning">Cancel</button>
+      </div>
+    </script>
   </div>
 
 </div> <!-- end of container -->

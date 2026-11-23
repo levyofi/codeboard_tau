@@ -89,7 +89,7 @@
                                     </thead>
                                     <tbody>
                                     <tr ng-repeat="user in filteredCompilations">
-                                        <td><a ng-href="/users/{{user._id }}">{{user._id}}</a></td>
+                                        <td>{{user._id}}</td>
                                         <td>{{user.lastDate | date:'medium'}}</td>
                                         <td>{{user.countProjectAccess }}</td>
                                     </tr>
@@ -119,7 +119,7 @@
                                     </thead>
                                     <tbody>
                                     <tr ng-repeat="user in filteredRuns">
-                                        <td><a ng-href="/users/{{user._id }}">{{user._id}}</a></td>
+                                        <td>{{user._id}}</td>
                                         <td>{{user.lastDate | date:'medium'}}</td>
                                         <td>{{user.countProjectAccess }}</td>
                                     </tr>
@@ -201,7 +201,7 @@
                                     </thead>
                                     <tbody>
                                     <tr ng-repeat="user in filteredProjAccesses">
-                                        <td><a ng-href="/users/{{user._id }}">{{user._id}}</a></td>
+                                        <td>{{user._id}}</td>
                                         <td>{{user.lastDate | date:'medium'}}</td>
                                         <td>{{user.countProjectAccess }}</td>
                                     </tr>
@@ -260,7 +260,7 @@
                                     </thead>
                                     <tbody>
                                     <tr ng-repeat="user in filteredSubmissions">
-                                        <td><a ng-href="/users/{{user._id }}">{{user._id}}</a></td>
+                                        <td>{{user._id}}</td>
                                         <td>{{user.lastDate | date:'medium'}}</td>
                                         <td>{{user.countProjectAccess }}</td>
                                     </tr>

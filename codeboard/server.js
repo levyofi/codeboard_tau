@@ -68,6 +68,20 @@ if (env == 'development') {
     maxAge: '7d'
   }));
 
+  // Ensure app scripts and styles are not cached by CDN/proxies as public static assets
+  app.use('/scripts', function(req, res, next) {
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+    next();
+  });
+  app.use('/styles', function(req, res, next) {
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+    next();
+  });
+
   app.use(express.static(path.join(config.root, '.tmp')));
   app.use(express.static(path.join(config.root, 'app'), {
     maxAge: 0

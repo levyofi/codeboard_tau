@@ -8,8 +8,8 @@
  */
 
 angular.module('codeboardApp')
-  .controller('ProjectSummaryCtrl', ['$scope', '$http', '$log', '$routeParams', '$location', 'projectSummaryData', 'UserSrv',
-    function($scope, $http, $log, $routeParams, $location, projectSummaryData, UserSrv) {
+  .controller('ProjectSummaryCtrl', ['$scope', '$http', '$log', '$routeParams', '$location', '$uibModal', 'projectSummaryData', 'UserSrv',
+    function($scope, $http, $log, $routeParams, $location, $uibModal, projectSummaryData, UserSrv) {
 
       $scope.prj = projectSummaryData;
 
@@ -32,6 +32,53 @@ angular.module('codeboardApp')
         if (!UserSrv.isAuthenticated()) return false;
         if (projectSummaryData.isStaff) return true;
         return $scope.isCurrentUserProjectOwner();
+      };
+
+      /**
+       * Opens modal to clone the current project (for Owners and TAs).
+       */
+      $scope.openCloneModal = function() {
+        var cloneModalInstanceCtrl = ['$scope', '$uibModalInstance', '$http', function($modalScope, $uibModalInstance, $http) {
+          $modalScope.sourceProjectName = $scope.prj.projectname;
+          $modalScope.cloneData = {
+            projectname: $scope.prj.projectname + ' (Copy)'
+          };
+          $modalScope.cloning = false;
+          $modalScope.cloneError = '';
+
+          $modalScope.ok = function() {
+            if (!$modalScope.cloneData.projectname || !$modalScope.cloneData.projectname.trim() || $modalScope.cloning) {
+              return;
+            }
+            $modalScope.cloning = true;
+            $modalScope.cloneError = '';
+
+            $http.post('/api/projects/' + $scope.prj.id + '/clone', {
+              projectname: $modalScope.cloneData.projectname.trim()
+            }).success(function(res) {
+              $modalScope.cloning = false;
+              $uibModalInstance.close(res);
+            }).error(function(err) {
+              $modalScope.cloning = false;
+              $modalScope.cloneError = (err && err.message) ? err.message : 'Failed to clone project.';
+            });
+          };
+
+          $modalScope.cancel = function() {
+            $uibModalInstance.dismiss('cancel');
+          };
+        }];
+
+        var modalInstance = $uibModal.open({
+          templateUrl: 'CloneProjectModalContent.html',
+          controller: cloneModalInstanceCtrl
+        });
+
+        modalInstance.result.then(function(res) {
+          if (res && res.id) {
+            $location.path('/projects/' + res.id + '/summary');
+          }
+        });
       };
 
     }]);

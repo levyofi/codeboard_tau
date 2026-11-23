@@ -27,7 +27,7 @@
               <!-- Collect the nav links, forms, and other content for toggling -->
               <div class="collapse navbar-collapse" id="bs-example-navbar-collapse-1">
                 <ul class="nav navbar-nav">
-                  <li class="dropdown">
+                  <li class="dropdown cobo-desktop-menu">
                     <a id="projectButton" data-toggle="dropdown" role="button">Project<b class="caret"></b></a>
                     <ul class="dropdown-menu" role="menu">
                       <li><a id="addFileButton" ng-click="navBarClick('add_file')">Add file</a></li>
@@ -44,6 +44,7 @@
 
                       <li ng-show="currentRoleIsStaff()" class="divider"></li>
                       <li><a ng-show="currentRoleIsStaff()" ng-click="navBarClick('show_share_project')">Share project</a></li>
+                      <li><a ng-show="currentRoleIsStaff()" ng-click="navBarClick('clone_project')"><span class="glyphicon glyphicon-duplicate"></span> Clone project</a></li>
 
                       <li ng-show="currentRoleIsStaff()" class="divider"></li>
                       <li ng-show="currentRoleIsStaff()"><a ng-href="/projects/{{projectId}}/stats" target="_blank" title="View student compilation logs, common errors, and AI analysis for TAs"><span class="glyphicon glyphicon-stats"></span> Project statistics &amp; AI analysis</a></li>
@@ -52,14 +53,14 @@
                       <li><a href="/">Exit project</a></li>
                     </ul>
                   </li>
-                  <li class="dropdown">
+                  <li class="dropdown cobo-desktop-menu">
                     <a class="dropdown" data-toggle="dropdown" role="button">Edit<b class="caret"></b></a>
                     <ul class="dropdown-menu">
                       <li><a ng-click="ace.editor.getSession().getUndoManager().undo(false)">Undo</a></li>
                       <li><a ng-click="ace.editor.getSession().getUndoManager().redo(false)">Redo</a></li>
                     </ul>
                   </li>
-                  <li class="dropdown">
+                  <li class="dropdown cobo-desktop-menu">
                     <a class="dropdown" data-toggle="dropdown" role="button">View<b class="caret"></b></a>
                     <ul class="dropdown-menu">
                       <li><a ng-click="navBarClick('show_editor_settings')">Change editor settings</a></li>
@@ -71,7 +72,7 @@
                       </li>
                     </ul>
                   </li>
-                  <li class="dropdown">
+                  <li class="dropdown cobo-desktop-menu">
                     <a class="dropdown" data-toggle="dropdown">Actions<b class="caret"></b></a>
                     <ul class="dropdown-menu">
                       <li ng-class="{disabled: disabledActions.compile}" ng-show="isCompilationNeeded()"><a ng-click="navBarClick('compile')">Compile</a></li>
@@ -89,7 +90,7 @@
                       <li ng-show="uiSettings.showSubmissionBtn" ng-class="{disabled: disabledActions.submit}"><a ng-click="navBarClick('submit')">Submit solution</a></li>
                     </ul>
                   </li>
-                  <li class="dropdown" ng-show="currentRoleIsStaff()">
+                  <li class="dropdown cobo-desktop-menu" ng-show="currentRoleIsStaff()">
                     <a class="dropdown" data-toggle="dropdown" role="button">Teaching<b class="caret"></b></a>
                     <ul class="dropdown-menu">
                       <li ng-class="{disabled: teachingMode.isStudentPreview}">
@@ -119,6 +120,65 @@
                       </li>
                     </ul>
                   </li>
+
+                  <!-- Compact responsive menu for narrow viewports (e.g. tablet / mobile / LTI with sidebar) -->
+                  <li class="dropdown cobo-compact-menu">
+                    <a class="dropdown-toggle" data-toggle="dropdown" role="button" title="Menu">
+                      <span class="glyphicon glyphicon-menu-hamburger"></span> <span class="cobo-menu-text">Menu</span><b class="caret" style="margin-left: 3px;"></b>
+                    </a>
+                    <ul class="dropdown-menu cobo-compact-dropdown-menu" role="menu">
+                      <li class="dropdown-header"><span class="glyphicon glyphicon-folder-open"></span> Project</li>
+                      <li><a id="compactAddFileButton" ng-click="navBarClick('add_file')">Add file</a></li>
+                      <li><a ng-click="navBarClick('add_folder')">Add folder</a></li>
+                      <li><a ng-click="navBarClick('rename_node')">Rename file/folder</a></li>
+                      <li><a ng-click="navBarClick('remove_node')">Delete file/folder</a></li>
+                      <li ng-show="currentRoleIsStaff()" class="divider"></li>
+                      <li ng-show="currentRoleIsStaff()"><a ng-click="navBarClick('hide_file')">Hide/Unhide file</a></li>
+                      <li ng-show="currentRoleIsStaff() || currentRoleIsUser() || currentRoleIsUserProject()" class="divider"></li>
+                      <li ng-show="currentRoleIsStaff() || currentRoleIsUser() || currentRoleIsUserProject()"><a ng-click="navBarClick('save_project')">Save changes</a></li>
+                      <li ng-show="currentRoleIsStaff()" class="divider"></li>
+                      <li ng-show="currentRoleIsStaff()"><a ng-click="navBarClick('show_share_project')">Share project</a></li>
+                      <li ng-show="currentRoleIsStaff()" class="divider"></li>
+                      <li ng-show="currentRoleIsStaff()"><a ng-href="/projects/{{projectId}}/stats" target="_blank" title="View student compilation logs, common errors, and AI analysis for TAs"><span class="glyphicon glyphicon-stats"></span> Statistics &amp; AI analysis</a></li>
+                      <li class="divider"></li>
+                      <li><a href="/">Exit project</a></li>
+
+                      <li class="divider"></li>
+                      <li class="dropdown-header"><span class="glyphicon glyphicon-edit"></span> Edit</li>
+                      <li><a ng-click="ace.editor.getSession().getUndoManager().undo(false)">Undo</a></li>
+                      <li><a ng-click="ace.editor.getSession().getUndoManager().redo(false)">Redo</a></li>
+
+                      <li class="divider"></li>
+                      <li class="dropdown-header"><span class="glyphicon glyphicon-cog"></span> View</li>
+                      <li><a ng-click="navBarClick('show_editor_settings')">Editor settings</a></li>
+                      <li ng-show="currentRoleIsStaff()"><a ng-click="navBarClick('show_output_as_text')"><span ng-show="uiSettings.showOutputAsText" class="glyphicon glyphicon-ok"></span> Show output as text</a></li>
+
+                      <li class="divider"></li>
+                      <li class="dropdown-header"><span class="glyphicon glyphicon-flash"></span> Actions</li>
+                      <li ng-class="{disabled: disabledActions.compile}" ng-show="isCompilationNeeded()"><a ng-click="navBarClick('compile')">Compile</a></li>
+                      <li ng-class="{disabled: disabledActions.compile}" ng-hide="isCompilationNeeded() || hiddenActions.compileDynamic"><a ng-click="navBarClick('compileDynamic')">Run</a></li>
+                      <li ng-class="{disabled: disabledActions.compile}" ng-hide="isCompilationNeeded() || hiddenActions.compileDynamic"><a ng-click="navBarClick('debug')"><span class="glyphicon glyphicon-record" style="color: #e74c3c;"></span> Debug</a></li>
+                      <li ng-hide="isCompilationNeeded() || hiddenActions.compileDynamic"><a ng-click="navBarClick('toggleWatchPanel')"><span class="glyphicon glyphicon-th-list"></span> Toggle Watch Panel</a></li>
+                      <li ng-class="{disabled: disabledActions.compile}"><a ng-click="navBarClick('compile_clean')" ng-show="isEiffelLanguageCompatible()">Compile (clean)</a></li>
+                      <li class="divider" ng-show="isCompilationNeeded()"></li>
+                      <li ng-class="{disabled: disabledActions.run}" ng-show="isCompilationNeeded() && !(hiddenActions.run)"><a ng-click="navBarClick('run')">Run</a></li>
+                      <li ng-show="debugInteractiveState.active"><a ng-click="debugStop()"><span class="glyphicon glyphicon-stop" style="color: #e74c3c;"></span> Stop Debugger</a></li>
+                      <li ng-hide="hiddenActions.stop || debugInteractiveState.active"><a ng-click="navBarClick('stop')">Stop</a></li>
+                      <li ng-class="{disabled: disabledActions.test}" ng-show="isTestSupported()"><a ng-click="navBarClick('test')">Test</a></li>
+                      <li ng-class="{disabled: disabledActions.tool}" ng-show="isToolSupported()"><a ng-click="navBarClick('tool')">Analyze</a></li>
+                      <li ng-show="uiSettings.showSubmissionBtn" class="divider"></li>
+                      <li ng-show="uiSettings.showSubmissionBtn" ng-class="{disabled: disabledActions.submit}"><a ng-click="navBarClick('submit')">Submit solution</a></li>
+
+                      <li ng-show="currentRoleIsStaff()" class="divider"></li>
+                      <li ng-show="currentRoleIsStaff()" class="dropdown-header"><span class="glyphicon glyphicon-blackboard"></span> Teaching</li>
+                      <li ng-show="currentRoleIsStaff()" ng-class="{disabled: teachingMode.isStudentPreview}"><a ng-click="!teachingMode.isStudentPreview && navBarClick('toggle_presentation_mode')"><span ng-show="teachingMode.isPresentation" class="glyphicon glyphicon-ok"></span> Lecture Mode</a></li>
+                      <li ng-show="currentRoleIsStaff()" ng-class="{disabled: teachingMode.isPresentation}"><a ng-click="!teachingMode.isPresentation && navBarClick('toggle_student_preview')"><span ng-show="teachingMode.isStudentPreview" class="glyphicon glyphicon-ok"></span> Student Preview</a></li>
+                      <li ng-show="currentRoleIsStaff()" class="divider"></li>
+                      <li ng-show="currentRoleIsStaff()" ng-class="{disabled: !teachingMode.isPresentation}"><a ng-click="teachingMode.isPresentation && navBarClick('toggle_presentation_readonly')"><span ng-show="teachingMode.isReadOnly" class="glyphicon glyphicon-ok"></span> Lock Code (Read-Only)</a></li>
+                      <li ng-show="currentRoleIsStaff()" class="divider"></li>
+                      <li ng-show="currentRoleIsStaff()"><a ng-href="/projects/{{projectId}}/stats" target="_blank"><span class="glyphicon glyphicon-stats"></span> Project Statistics &amp; AI Analysis</a></li>
+                    </ul>
+                  </li>
                 </ul>
 
                 <form class="navbar-form navbar-left">
@@ -126,52 +186,52 @@
                     <span class="{{isCompilationNeeded() ? 'glyphicon glyphicon-cog' : 'glyphicon glyphicon-play-circle'}}"></span> {{isCompilationNeeded() ? "Compile" : "Run"}}
                   </button>-->
                   <button id="compileButton" class="btn btn-default btn-sm" ng-show="isCompilationNeeded()" ng-disabled="disabledActions.compile" ng-click="navBarClick('compile')" title="Compile this program">
-                    <span class="glyphicon glyphicon-cog"></span> Compile
+                    <span class="glyphicon glyphicon-cog"></span> <span class="cobo-btn-label">Compile</span>
                   </button>
                   <button id="compileRunBtn" class="btn btn-default btn-sm" ng-hide="isCompilationNeeded() || hiddenActions.compileDynamic" ng-disabled="disabledActions.compile" ng-click="navBarClick('compileDynamic')" title="Run this program">
-                    <span class="glyphicon glyphicon-play-circle"></span> Run
+                    <span class="glyphicon glyphicon-play-circle"></span> <span class="cobo-btn-label">Run</span>
                   </button>
                   <button id="debugBtn" class="btn btn-primary btn-sm" ng-hide="isCompilationNeeded() || hiddenActions.compileDynamic || debugInteractiveState.active" ng-disabled="disabledActions.compile" ng-click="navBarClick('debug')" title="Debug program (set breakpoints by clicking line numbers, or run to inspect variables)">
-                    <span class="glyphicon glyphicon-record" style="color: #ff7675; margin-right: 2px;"></span> Debug
+                    <span class="glyphicon glyphicon-record" style="color: #ff7675; margin-right: 2px;"></span> <span class="cobo-btn-label">Debug</span>
                   </button>
                   <div class="btn-group btn-group-sm" ng-show="debugInteractiveState.active" style="display: inline-flex; vertical-align: middle; margin-right: 5px;">
                     <button class="btn btn-success btn-sm" ng-click="debugContinue()" title="Continue (F8)" ng-disabled="!debugInteractiveState.paused">
-                      <span class="glyphicon glyphicon-play"></span> Continue
+                      <span class="glyphicon glyphicon-play"></span> <span class="cobo-btn-label">Continue</span>
                     </button>
                     <button class="btn btn-info btn-sm" ng-click="debugStepOver()" title="Step Over (F10)" ng-disabled="!debugInteractiveState.paused">
-                      <span class="glyphicon glyphicon-arrow-right"></span> Step Over
+                      <span class="glyphicon glyphicon-arrow-right"></span> <span class="cobo-btn-label">Step Over</span>
                     </button>
                     <button class="btn btn-warning btn-sm" ng-click="debugStepInto()" title="Step Into (F11)" ng-disabled="!debugInteractiveState.paused">
-                      <span class="glyphicon glyphicon-arrow-down"></span> Step Into
+                      <span class="glyphicon glyphicon-arrow-down"></span> <span class="cobo-btn-label">Step Into</span>
                     </button>
                     <button class="btn btn-danger btn-sm" ng-click="debugStop()" title="Stop Debugger (Shift+F5)">
-                      <span class="glyphicon glyphicon-stop"></span> Stop
+                      <span class="glyphicon glyphicon-stop"></span> <span class="cobo-btn-label">Stop</span>
                     </button>
                   </div>
                   <button id="runButton" class="btn btn-default btn-sm" ng-show="isCompilationNeeded() && !(hiddenActions.run)" ng-disabled="disabledActions.run" ng-click="navBarClick('run')" title="Run the last compiled program">
-                    <span class="glyphicon glyphicon-play-circle"></span> Run
+                    <span class="glyphicon glyphicon-play-circle"></span> <span class="cobo-btn-label">Run</span>
                   </button>
                   <button id="stopBtn" class="btn btn-default btn-sm" ng-hide="hiddenActions.stop || debugInteractiveState.active" ng-click="navBarClick('stop')" title="Stop this program">
-                    <span class="glyphicon glyphicon-remove-circle"></span> Stop
+                    <span class="glyphicon glyphicon-remove-circle"></span> <span class="cobo-btn-label">Stop</span>
                   </button>
                   <button id="ideTestButton" class="btn btn-default btn-sm" ng-disabled="disabledActions.test" ng-click="navBarClick('test')" ng-show="isTestSupported()" title="Run the tests of this project">
-                    <span class="glyphicon glyphicon-check"></span> Test
+                    <span class="glyphicon glyphicon-check"></span> <span class="cobo-btn-label">Test</span>
                   </button>
                   <button id="ideToolButton" class="btn btn-default btn-sm" ng-disabled="disabledActions.tool" ng-click="navBarClick('tool')" ng-show="isToolSupported()" title="Analyze this project">
-                    <span class="glyphicon glyphicon-check"></span> Analyze
+                    <span class="glyphicon glyphicon-check"></span> <span class="cobo-btn-label">Analyze</span>
                   </button>
                   <button ng-show="uiSettings.showSubmissionBtn" class="btn btn-success btn-sm" ng-disabled="disabledActions.submit" ng-click="navBarClick('submit')" style="margin-left: 8px;" title="Submit this project">
-                    <span class="glyphicon glyphicon-send"></span> Submit
+                    <span class="glyphicon glyphicon-send"></span> <span class="cobo-btn-label">Submit</span>
                   </button>
                 </form>
 
-                <div class="nav navbar-nav navbar-right" style="margin-right: 0px; margin-top: 10px; display: flex; align-items: center; gap: 8px;">
+                <div class="nav navbar-nav navbar-right" style="margin-right: 0px; margin-top: 0px; display: flex; align-items: center; gap: 8px;">
                   <div ng-show="teachingMode.isStudentPreview" style="display: inline-flex; align-items: center;">
                     <span class="label label-info" style="font-size: 12px; padding: 5px 8px;">
-                      <span class="glyphicon glyphicon-eye-open"></span> Student View Active (Hidden files concealed)
+                      <span class="glyphicon glyphicon-eye-open"></span> <span class="cobo-btn-label">Student View Active</span>
                     </span>
                     <button type="button" class="btn btn-xs btn-default" style="margin-left: 8px;" ng-click="navBarClick('toggle_student_preview')">
-                      <span class="glyphicon glyphicon-remove"></span> Exit
+                      <span class="glyphicon glyphicon-remove"></span>
                     </button>
                   </div>
 
@@ -181,7 +241,7 @@
                           ng-class="isWatchPanelOpen ? 'btn-info active' : 'btn-default'" 
                           ng-click="navBarClick('toggleWatchPanel')" 
                           title="Toggle Watch / AI Assist panel">
-                    <span class="glyphicon glyphicon-th-list"></span> Watch / AI Assist
+                    <span class="glyphicon glyphicon-th-list"></span> <span class="cobo-btn-label">Watch / AI Assist</span>
                     <span class="badge" style="font-size: 10px; padding: 2px 5px; background: #337ab7; margin-left: 4px;" ng-show="watchVariables && watchVariables.length">{{watchVariables.length}}</span>
                     <span class="label label-danger" style="font-size: 9px; padding: 2px 4px; margin-left: 4px;" ng-show="watchExecutionError" title="Code did not complete due to an error">
                       <span class="glyphicon glyphicon-remove-sign"></span> Error
@@ -1114,6 +1174,31 @@ To test your understanding, switch to <strong>🧪 Test me</strong>.</div>
         <button class="btn btn-default btn-sm" ng-click="closeDataFrameViewer()">Close</button>
       </div>
     </div>
+  </div>
+
+  <!-- Modal for cloning a project from IDE -->
+  <div>
+    <script type="text/ng-template" id="CloneProjectModalContent.html">
+      <div class="modal-header">
+        <h3 class="modal-title"><span class="glyphicon glyphicon-duplicate"></span> Clone Project</h3>
+      </div>
+      <div class="modal-body">
+        <p>Create a full copy of <strong>{{sourceProjectName}}</strong> (including all files, hidden files, and settings) under your account.</p>
+        <div class="form-group">
+          <label for="cloneProjectNameInput">New project name</label>
+          <input type="text" class="form-control" id="cloneProjectNameInput" ng-model="cloneData.projectname" ng-enter="ok()" required autofocus>
+        </div>
+        <div ng-show="cloneError" class="alert alert-danger" style="margin-bottom: 0;">
+          {{cloneError}}
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-primary" ng-click="ok()" ng-disabled="cloning || !cloneData.projectname.trim()">
+          <span class="glyphicon glyphicon-duplicate"></span> {{cloning ? 'Cloning...' : 'Clone project'}}
+        </button>
+        <button class="btn btn-default" ng-click="cancel()" ng-disabled="cloning">Cancel</button>
+      </div>
+    </script>
   </div>
 
 </div>

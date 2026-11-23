@@ -32,7 +32,7 @@
           <th></th>
         </tr>
         <tr ng-repeat="elem in filteredData = (userProjects | filter:{username: usernameFilter})" style="padding: 15px;">
-          <td><a ng-href="/users/{{elem.username}}" >{{elem.username}}</a></td>
+          <td>{{elem.username}}</td>
           <td>{{elem.updatedAt | date: 'medium'}}</td>
           <td><a class="btn btn-default btn-xs"  ng-href="/projects/{{projectId}}/userprojects/{{elem.userprojectId}}">Open in IDE</a></td>
         </tr>

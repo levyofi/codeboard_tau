@@ -85,29 +85,7 @@ var initLtiSession = function(req, res) {
 
 
 var sendOutcome = function(req, res) {
-
-  var _grade = req.body.grade;
-  var _sourcedId = req.body.lis_result_sourcedid;
-  var _url = req.body.lis_outcome_service_url;
-
-  ltiSrv.sendGrade(_grade, _sourcedId, _url, 'coboLtiDebug', 'secret')
-    .then(function(result, a, b, c) {
-
-      // console.log('Grade send');
-
-      var payload = {
-        statusCode: result[0].statusCode,
-        headers: JSON.stringify(result[0].headers),
-        body: JSON.stringify(result[0].body)
-      };
-
-      res.json(200, payload);
-
-    })
-    .catch(function(err) {
-      res.send(500, err.message);
-    });
-
+  return res.status(403).json({msg: 'LTI debug endpoint is disabled.'});
 };
 
 

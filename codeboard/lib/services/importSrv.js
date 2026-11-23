@@ -220,8 +220,8 @@ var buildFileRecords = function(rootDir) {
 
     for (var i = 0; i < entries.length; i++) {
       var entryName = entries[i];
-      // Skip system metadata files like __MACOSX, .DS_Store
-      if (entryName === '__MACOSX' || entryName === '.DS_Store') {
+      // Skip system metadata files like __MACOSX, .DS_Store, and AppleDouble ._* files
+      if (entryName === '__MACOSX' || entryName === '.DS_Store' || entryName.indexOf('._') === 0) {
         continue;
       }
 
@@ -286,13 +286,17 @@ var buildFileRecords = function(rootDir) {
  */
 var findProjectDirs = function(baseDir) {
   var dirs = [];
-  var entries = fs.readdirSync(baseDir);
+  var entries = fs.readdirSync(baseDir).filter(function(e) {
+    return e !== '__MACOSX' && e.charAt(0) !== '.';
+  });
 
   // If there's a single wrapper directory inside the zip, step into it
   if (entries.length === 1) {
     var singleEntryPath = path.join(baseDir, entries[0]);
     if (fs.lstatSync(singleEntryPath).isDirectory()) {
-      var subEntries = fs.readdirSync(singleEntryPath);
+      var subEntries = fs.readdirSync(singleEntryPath).filter(function(e) {
+        return e !== '__MACOSX' && e.charAt(0) !== '.';
+      });
       var looksLikeWrapper = subEntries.some(function(e) {
         return e === 'Root' || /^\d+_.+$/.test(e);
       });

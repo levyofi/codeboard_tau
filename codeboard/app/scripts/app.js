@@ -80,9 +80,7 @@ app.config(['$routeProvider', '$locationProvider', function ($routeProvider, $lo
         }
       })
       .when('/users', {
-        // shows a list of all users
-        templateUrl: 'partials/usersAll',
-        controller: 'usersAllCtrl'
+        redirectTo: '/401'
       })
       .when('/users/:username/settings/', {
         // shows the settings for :userId
@@ -295,8 +293,7 @@ app.config(['$routeProvider', '$locationProvider', function ($routeProvider, $lo
         controller: 'projectsAllCtrl'
       })
       .when('/support/lti/debug', {
-        templateUrl: 'partials/supportLtiDebug',
-        controller: 'SupportCtrl'
+        redirectTo: '/404'
       })
       .when('/legal', {
         redirectTo: '/legal/terms'

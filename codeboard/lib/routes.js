@@ -39,10 +39,10 @@ module.exports = function(app) {
 
   /** Routes related to users **/
 
-  app.get('/api/users', userCtrl.getUsers); // get profile of a user, details vary based ownership
+  app.get('/api/users', function(req, res) { res.send(401); }); // block public listing of all users
   app.post('/api/users', userCtrl.createUser); // create a new user
 
-  app.get('/api/users/:username', userCtrl.getUser);
+  app.get('/api/users/:username', mw.isAuth, mw.isSelf, userCtrl.getUser);
 
   app.post('/api/users/:username/settings/userImage', mw.isAuth, mw.isSelf, uploadCtrl.userImage); // update the user profile picture
   app.post('/api/users/:username/import/zip', mw.isAuth, mw.isSelf, importCtrl.importZipForUser); // import projects from zip
@@ -50,13 +50,13 @@ module.exports = function(app) {
   app.put('/api/users/:username/settings', mw.isAuth, mw.isSelf, userCtrl.putUserSettings); // update the user data
   app.put('/api/users/:username/settings/password', mw.isAuth, mw.isSelf, userCtrl.putPassword); // update the user's password
 
-  // routes for projects that are linked to a user
-  app.get('/api/users/:username/projects', projectCtrl.getUserProjects); // get all projects of a user
+  // routes for projects that are linked to a user (strictly restricted to the authenticated user themselves)
+  app.get('/api/users/:username/projects', mw.isAuth, mw.isSelf, projectCtrl.getUserProjects); // get all projects of the current user
 
   // get the version of a project for displaying in the IDE as it has been stored by a user (UserProject)
-  app.get('/api/users/:username/projects/:projectId', mw.isAuth, mw.isValidProjectId, mw.isUserElseNextRoute, projectCtrl.getUserProject); // user must have access rights to retrieve her version of the project
-  app.get('/api/users/:username/projects/:projectId', mw.isLtiUserElseNextRoute, projectCtrl.getUserProject); // (assume: isAuth, isValidProjectId) project may be private but current user is an LTI user
-  app.get('/api/users/:username/projects/:projectId', mw.isPublicProject, projectCtrl.getUserProject); // (assume: isAuth, validProjectId) project is public so every user can retrieve her version of the project
+  app.get('/api/users/:username/projects/:projectId', mw.isAuth, mw.isSelf, mw.isValidProjectId, mw.isUserElseNextRoute, projectCtrl.getUserProject); // user must have access rights to retrieve her version of the project
+  app.get('/api/users/:username/projects/:projectId', mw.isAuth, mw.isSelf, mw.isLtiUserElseNextRoute, projectCtrl.getUserProject); // (assume: isAuth, isValidProjectId) project may be private but current user is an LTI user
+  app.get('/api/users/:username/projects/:projectId', mw.isAuth, mw.isSelf, mw.isPublicProject, projectCtrl.getUserProject); // (assume: isAuth, validProjectId) project is public so every user can retrieve her version of the project
 
 
   /** Routes related to multiple projects **/
@@ -70,7 +70,7 @@ module.exports = function(app) {
 
   // route that's only used to check if the current user is an owner or TA of the project
   // (used in Angular's router at "resolve" time to prevent rendering of pages a user is not authorized to see)
-  app.get('/api/projects/:projectId/authorizedownercheck', mw.isOwnerOrTa, projectCtrl.isAuthorizedOwner);
+  app.get('/api/projects/:projectId/authorizedownercheck', mw.isValidProjectId, mw.isAuth, mw.isOwnerOrTa, projectCtrl.isAuthorizedOwner);
 
   // routes for the settings of a project
   app.get('/api/projects/:projectId/settings', mw.isValidProjectId, mw.isAuth, mw.isOwner, projectCtrl.getProjectSettings);
@@ -95,6 +95,9 @@ module.exports = function(app) {
   // delete a project
   app.delete('/api/projects/:projectId', mw.isValidProjectId, mw.isAuth, mw.isOwner, projectCtrl.deleteProject);
 
+  // clone a project (strictly for project owners and TAs)
+  app.post('/api/projects/:projectId/clone', mw.isValidProjectId, mw.isAuth, mw.isOwnerOrTa, projectCtrl.cloneProject);
+
   // run operations on a project (e.g. compile, run, test); Note: the follow-up routes don't do redundant checks for isValidProject
   app.post('/api/projects/:projectId', mw.isValidProjectId, mw.isAuthElseNextRoute, mw.isOwnerOrTaElseNextRoute, projectCtrl.runActionOnProject);
   app.post('/api/projects/:projectId', mw.isAuthElseNextRoute, mw.isUserElseNextRoute, projectCtrl.runLimitedActionOnProject);
@@ -104,8 +107,9 @@ module.exports = function(app) {
 
   /** Routes for the summary of a project */
 
-  // to a the summary of a project, the project must be public, or the current user must be owner or user of the project (then it can be private)
-  app.get('/api/projects/:projectId/summary', mw.isValidProjectId, mw.isAuthElseNextRoute, mw.isOwnerOrUserElseNextRoute, projectCtrl.getProjectSummary);
+  // to a the summary of a project, the project must be public, or the current user must be owner, TA, or user of the project (then it can be private)
+  app.get('/api/projects/:projectId/summary', mw.isValidProjectId, mw.isAuthElseNextRoute, mw.isOwnerOrTaElseNextRoute, projectCtrl.getProjectSummary);
+  app.get('/api/projects/:projectId/summary', mw.isAuthElseNextRoute, mw.isOwnerOrUserElseNextRoute, projectCtrl.getProjectSummary);
   app.get('/api/projects/:projectId/summary', mw.isPublicProject, projectCtrl.getProjectSummary);
 
 
@@ -118,8 +122,11 @@ module.exports = function(app) {
   /** Route to handle submissions */
 
   app.get('/api/projects/:projectId/submissions', mw.isValidProjectId, mw.isAuth, mw.isOwnerOrTa, projectCtrl.getAllSubmissions);
-  // handle a new submission of a student solution
-  app.post('/api/projects/:projectId/submissions', mw.isValidProjectId, projectCtrl.createSubmission);
+  // handle a new submission of a student solution (requires project access rights)
+  app.post('/api/projects/:projectId/submissions', mw.isValidProjectId, mw.isAuthElseNextRoute, mw.isOwnerOrTaElseNextRoute, projectCtrl.createSubmission);
+  app.post('/api/projects/:projectId/submissions', mw.isAuthElseNextRoute, mw.isUserElseNextRoute, projectCtrl.createSubmission);
+  app.post('/api/projects/:projectId/submissions', mw.isLtiUserElseNextRoute, projectCtrl.createSubmission);
+  app.post('/api/projects/:projectId/submissions', mw.isPublicProject, projectCtrl.createSubmission);
   /** route for a particular submission */
   app.get('/api/projects/:projectId/submissions/:submissionId', mw.isValidProjectIdAndSubmissionIdCombo, mw.isAuth, mw.isOwnerOrTa, projectCtrl.getSubmission);
 
@@ -147,12 +154,12 @@ module.exports = function(app) {
 
   /** Routes for AI Pedagogical Tutor **/
 
-  app.post('/api/projects/:projectId/ai/hint-ladder', mw.isValidProjectId, aiCtrl.hintLadder);
-  app.post('/api/projects/:projectId/ai/predict-output', mw.isValidProjectId, aiCtrl.predictOutput);
-  app.post('/api/projects/:projectId/ai/quiz', mw.isValidProjectId, aiCtrl.quiz);
-  app.post('/api/projects/:projectId/ai/quiz/evaluate', mw.isValidProjectId, aiCtrl.evaluateQuiz);
-  app.post('/api/projects/:projectId/ai/run-and-explain', mw.isValidProjectId, aiCtrl.runAndExplain);
-  app.post('/api/projects/:projectId/ai/chat', mw.isValidProjectId, aiCtrl.chat);
+  app.post('/api/projects/:projectId/ai/hint-ladder', mw.isValidProjectId, mw.canAccessProject, aiCtrl.hintLadder);
+  app.post('/api/projects/:projectId/ai/predict-output', mw.isValidProjectId, mw.canAccessProject, aiCtrl.predictOutput);
+  app.post('/api/projects/:projectId/ai/quiz', mw.isValidProjectId, mw.canAccessProject, aiCtrl.quiz);
+  app.post('/api/projects/:projectId/ai/quiz/evaluate', mw.isValidProjectId, mw.canAccessProject, aiCtrl.evaluateQuiz);
+  app.post('/api/projects/:projectId/ai/run-and-explain', mw.isValidProjectId, mw.canAccessProject, aiCtrl.runAndExplain);
+  app.post('/api/projects/:projectId/ai/chat', mw.isValidProjectId, mw.canAccessProject, aiCtrl.chat);
 
   /** AI Tutor Analytics & Reporting (STRICTLY for Owners and TAs only) **/
   app.get('/api/projects/:projectId/ai/analytics', mw.isValidProjectId, mw.isAuth, mw.isOwnerOrTa, aiCtrl.getProjectAiAnalytics);
@@ -160,10 +167,10 @@ module.exports = function(app) {
   app.get('/api/projects/:projectId/ai/analytics/export', mw.isValidProjectId, mw.isAuth, mw.isOwnerOrTa, aiCtrl.exportProjectAiAnalyticsCsv);
 
 
-  /** Routes for the support and debugging functionality */
+  /** Routes for the support and debugging functionality (disabled for security) */
 
-  app.post('/support/lti/debug', supportCtrl.initLtiSession);
-  app.put('/support/lti/debug/outcome', supportCtrl.sendOutcome);
+  app.post('/support/lti/debug', function(req, res) { res.send(403); });
+  app.put('/support/lti/debug/outcome', function(req, res) { res.send(403); });
 
 
   /** Routes to start and stop container */
