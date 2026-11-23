@@ -447,56 +447,54 @@ var monitorEvents = function(aNumReConnects, aMaxNumberReConnects, aEventCallbac
     url: 'http://' + config.docker.hostIP + ':' + config.docker.hostPort + '/events?filters={"event":["die"]}'
   };
 
-  // Function to reconnect to the event stream. Waits for 5 sec before trying a reconnect
+  // Function to reconnect to the event stream with backoff
   var tryReconnect = function() {
+    var nextAttempt = aNumReConnects + 1;
+    var delay = Math.min(30000, 5000 + (Math.min(nextAttempt, 5) * 2000));
     setTimeout(function(){
-      logger.warn('dockerjs.monitorEvents: Trying to reconnect to Docker event stream');
-      monitorEvents(aNumReConnects + 1, aMaxNumberReConnects, aEventCallback);
-    }, 5000);
+      logger.warn('dockerjs.monitorEvents: Trying to reconnect to Docker event stream (attempt ' + nextAttempt + ')');
+      monitorEvents(nextAttempt, aMaxNumberReConnects, aEventCallback);
+    }, delay);
   };
 
-  if (aNumReConnects < aMaxNumberReConnects) {
-    request
-      .get(options.url) // Note: in the following, we use request's capability to handle streaming
-      .on('response', function(response) {
-        logger.info('dockerjs.monitorEvents: connected to Docker event stream');
-      })
-      .on('data', function(data) {
+  request
+    .get(options.url) // Note: in the following, we use request's capability to handle streaming
+    .on('response', function(response) {
+      logger.info('dockerjs.monitorEvents: connected to Docker event stream');
+      aNumReConnects = 0; // Reset counter on successful connection
+    })
+    .on('data', function(data) {
 
-        logger.debug('dockerjs.monitorEvents: Received event');
-        logger.debug('dockerjs.monitorEvents: ' + data.toString());
+      logger.debug('dockerjs.monitorEvents: Received event');
+      logger.debug('dockerjs.monitorEvents: ' + data.toString());
 
-        // call the eventCallback function with the container from the last event
-        try {
-          // try to parse the event data
-          var eventData = JSON.parse(data.toString());
+      // call the eventCallback function with the container from the last event
+      try {
+        // try to parse the event data
+        var eventData = JSON.parse(data.toString());
 
-          // if we have event data and a container id, we call the callback with that id
-          if(eventData && eventData.id) {
-            aEventCallback(eventData.id)
-              .then(function(response) {
-                logger.debug('dockerjs.monitorEvent: event callback replied with status ' + response.statusCode);
-              })
-              .catch(function(err) {
-                logger.error('dockerjs.monitorEvents: Error from Event Callback: ' + err.statusCode + ' - ' + err.msg);
-              });
-          }
-        } catch(err) {
-          logger.err("dockerjs.monitorEvents: can't parse event data into JSON;" + err);
+        // if we have event data and a container id, we call the callback with that id
+        if(eventData && eventData.id) {
+          aEventCallback(eventData.id)
+            .then(function(response) {
+              logger.debug('dockerjs.monitorEvent: event callback replied with status ' + response.statusCode);
+            })
+            .catch(function(err) {
+              logger.error('dockerjs.monitorEvents: Error from Event Callback: ' + err.statusCode + ' - ' + err.msg);
+            });
         }
+      } catch(err) {
+        logger.err("dockerjs.monitorEvents: can't parse event data into JSON;" + err);
+      }
 
-      })
-      .on('end', function() {
-        logger.warn("dockerjs.monitorEvents: Connection ended.");
-        tryReconnect();
-      }).on('error', function(err) {
-        logger.error('dockerjs.monitorEvents: Error occurred connection to the event stream: ' + err);
-        tryReconnect();
-      });
-
-  } else {
-    logger.error("dockerjs.monitorEvents: Tried to reconnect to Docker Events for " + aMaxNumberReConnects + ' times. No success. Please check if Docker demon is running.');
-  }
+    })
+    .on('end', function() {
+      logger.warn("dockerjs.monitorEvents: Connection ended.");
+      tryReconnect();
+    }).on('error', function(err) {
+      logger.error('dockerjs.monitorEvents: Error occurred connection to the event stream: ' + err);
+      tryReconnect();
+    });
 };
 
 

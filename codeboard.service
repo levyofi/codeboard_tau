@@ -19,7 +19,7 @@ ExecStart=/usr/bin/docker compose up -d
 # Gracefully stop the stack on system shutdown or reboot
 ExecStop=/usr/bin/docker compose down
 
-TimeoutStartSec=0
+TimeoutStartSec=120s
 
 [Install]
 WantedBy=multi-user.target

@@ -17,7 +17,17 @@ chmod 777 /tmp/projects 2>/dev/null || true
 # 2. Cleanup project folders older than 60 minutes to prevent disk exhaustion
 find /tmp/projects -mindepth 1 -maxdepth 1 -mmin +60 -exec rm -rf {} + 2>/dev/null || true
 
-# 3. Check container states
+# 3. Cleanup stopped sandbox containers older than 60 minutes to prevent snapshot / disk exhaustion
+docker container prune -f --filter "until=1h" 2>/dev/null || true
+
+# Safety threshold: if stopped containers exceed 50, force an immediate prune to prevent buildup
+STOPPED_COUNT=$(docker ps -q -f status=exited -f status=created 2>/dev/null | wc -l)
+if [ "$STOPPED_COUNT" -gt 50 ]; then
+    echo "[$TIMESTAMP] WARNING: $STOPPED_COUNT stopped containers detected. Forcing immediate prune..."
+    docker container prune -f 2>/dev/null || true
+fi
+
+# 4. Check container states
 REQUIRED_SERVICES=("codeboard" "mantra" "kali" "mysql" "mongo" "ollama")
 FAILED_SERVICES=()
 
@@ -28,13 +38,13 @@ for svc in "${REQUIRED_SERVICES[@]}"; do
     fi
 done
 
-# 4. Check if Codeboard web service is responding
+# 5. Check if Codeboard web service is responding
 HTTP_OK=false
 if docker exec codeboard_tau-codeboard-1 wget -q -O /dev/null http://localhost:3000/ 2>/dev/null; then
     HTTP_OK=true
 fi
 
-# 5. Recovery if any service is down
+# 6. Recovery if any service is down
 if [ ${#FAILED_SERVICES[@]} -gt 0 ] || [ "$HTTP_OK" = false ]; then
     echo "[$TIMESTAMP] WARNING: Codeboard stack issue detected!"
     if [ ${#FAILED_SERVICES[@]} -gt 0 ]; then
