@@ -6,15 +6,16 @@
 
 ## Table of Contents
 1. [System Architecture](#system-architecture)
-2. [Prerequisites & Sizing](#prerequisites--sizing)
-3. [Step-by-Step Installation](#step-by-step-installation)
-4. [Institution Customization & Security Hardening](#institution-customization--security-hardening)
-5. [Reverse Proxy & HTTPS (Required for LTI)](#reverse-proxy--https-required-for-lti)
-6. [Production System Hardening (CRITICAL)](#production-system-hardening-critical)
-7. [Watchdog, Backups, Restore & Weekly Reports](#watchdog-backups-restore--weekly-reports)
-8. [Verification & Health Checks](#verification--health-checks)
-9. [Post-Crash Recovery Runbook](#post-crash-recovery-runbook)
-10. [Architecture Modernizations & Technical Notes](#architecture-modernizations--technical-notes)
+2. [Features Added Beyond Original Codeboard.io](#features-added-beyond-original-codeboardio)
+3. [Prerequisites & Sizing](#prerequisites--sizing)
+4. [Step-by-Step Installation](#step-by-step-installation)
+5. [Institution Customization & Security Hardening](#institution-customization--security-hardening)
+6. [Reverse Proxy & HTTPS (Required for LTI)](#reverse-proxy--https-required-for-lti)
+7. [Production System Hardening (CRITICAL)](#production-system-hardening-critical)
+8. [Watchdog, Backups, Restore & Weekly Reports](#watchdog-backups-restore--weekly-reports)
+9. [Verification & Health Checks](#verification--health-checks)
+10. [Post-Crash Recovery Runbook](#post-crash-recovery-runbook)
+11. [Architecture Modernizations & Technical Notes](#architecture-modernizations--technical-notes)
 
 ---
 
@@ -53,6 +54,52 @@ The platform runs 6 core services via Docker Compose plus ephemeral per-executio
    [ cobo/gcc    ]
    [ cobo/java8-junit4 ]
 ```
+
+---
+
+## Features Added Beyond Original Codeboard.io
+
+Compared to the legacy upstream [Codeboard.io](https://github.com/codeboardio) codebase (2015–2016), this distribution adds extensive teaching, debugging, data-science, AI, security, and operational capabilities:
+
+### 1. Updated Python 3 Data Science Sandbox & Inline Plots
+* **Modern Python 3 Environment (`cobo/python`):** Upgraded from legacy Ubuntu 14.04 to **Ubuntu 22.04** with Python 3, `numpy`, `scipy`, `pandas`, `pillow` (`PIL`), and `matplotlib`, single-threaded BLAS pool limits, and a `512 MB` default per-container memory limit (`DOCKER_MEMORY_LIMIT_MB`).
+* **Inline Graphical Output (`plotsforcodeboard.py`):** Automatically intercepts `matplotlib.pyplot.show()` (using headless `Agg` rendering and palette-quantized PNG optimization) and `PIL.Image.show()` so plots and images render directly inside the web terminal output pane.
+* **Resilient File Path & Write Handling:** Python execution runners automatically resolve relative paths across `Root/`, `./Root/`, and project directories and redirect file writes to `/tmp/cobo_out` when running on a read-only container filesystem.
+
+### 2. Live Python Debugger & Variables Watch Panel
+* **Interactive Step Debugger (`cobo_debug.py`):** Click line numbers in the editor gutter to toggle breakpoints, pause on entry or breakpoints, and control execution with **Continue** (`F8`), **Step Over** (`F10`), **Step Into** (`F11`), and **Stop** (`Shift+F5`).
+* **Dedicated Variables Watch Drawer (`cobo_watch.py`):** Collapsible right-hand panel that inspects variables automatically after runs and at every debugger or REPL step, with search and type filters (`All`, `DataFrames`, `Dicts`, `Lists`).
+* **Rich Data Structure Previews:** Renders primitives, expandable `list`/`tuple`/`set`/`dict` tables, NumPy `ndarray` shapes/dtypes, Pandas `Series`, OOM-safe lazy `GroupBy` summaries, and **Pandas `DataFrame`** HTML table previews (plus a full-screen DataFrame table viewer modal).
+
+### 3. Classroom Teaching Modes (Staff: Owners & TAs)
+* **Interactive Python Mode / REPL (`cobo_interactive.py`):** Persistent Python session allowing instructors to execute one line or selection at a time (**Run Line** / **Run Selection**, `Shift+Enter`), **Run All** (`Ctrl+Shift+Enter`), enter ad-hoc commands in an interactive REPL input with auto-displayed expressions and HTML DataFrame tables, **Restart** the namespace, or clear output while preserving variables.
+* **Lecture / Presentation Mode:** Toolbar next to editor tabs with synchronized font-size controls (`A-` / `A+`) for the editor, terminal output, and Variables Watch panel, a **Lock Code (Read-Only)** toggle, and an extended 2-hour (`7200s`) session timeout for live lecture/REPL sessions.
+* **Preview as Student:** Lets Owners and TAs toggle into the student IDE view (hiding hidden files and staff-only tools) without leaving the project.
+* **Responsive Compact IDE Menu:** Collapses top-bar menus into a compact mobile/tablet/LMS-iframe dropdown when horizontal space is tight.
+
+### 4. Pedagogical AI Tutor & Hebrew Language Support (Local Ollama)
+* **Three Pedagogical Modes + Follow-Up Chat (`aiService.js`):** Integrated into the right-side drawer (powered by local Ollama, default `qwen2.5-coder:7b`):
+  * **Errors/Warnings Help (Hint Ladder):** Runs code in Mantra to verify actual errors and warnings (including Pandas warnings such as `SettingWithCopyWarning`) and provides structured diagnostic guidance and scaffolds without spoiling complete solutions.
+  * **Explain (`Run All Code` & `Explain Selected Line`):** Executes the program or selected slice in the sandbox (loading project CSV/data files automatically) to ground explanations in live runtime output and variable states.
+  * **Test Me (`predict_output`):** Pre-generates batches of 5–6 interactive multiple-choice comprehension questions grounded in the student's code and runtime data, with instant navigation, cross-batch deduplication, and AST guards that avoid quizzing on unimplemented `pass` stubs.
+  * **Socratic AI Chat:** Context-aware follow-up Q&A with off-topic guardrails.
+* **Bilingual Hebrew Support & RTL UI:** Automatically detects Hebrew input, routes Hebrew chat queries to a dedicated multilingual model (`AI_HEBREW_MODEL`, default `aya-expanse:8b`) with script-contamination filtering, and renders RTL prose (`dir="rtl"`) while isolating Python code blocks in LTR.
+* **Staff AI Analytics & Export:** Dedicated AI Tutor usage metrics, top student error types, per-student breakdown, and CSV export on `/projects/:projectId/stats`.
+
+### 5. Large Dataset & Binary Image Uploads (Up to 45 MB)
+* **Validated Project File Uploads (`uploadCtrl.js`, `fileValidationSrv.js`):** Owners and TAs can upload `.csv`, `.txt`, `.png`, `.jpg`, and `.jpeg` files (up to `MAX_PROJECT_FILE_UPLOAD_MB`, default `45 MB`) with target-folder selection, overwrite support, double-extension/shebang/magic-byte rejection, strict UTF-8 checking, and PNG/JPEG header validation.
+* **Binary Image Preview & Sandbox Sync:** Uploaded images are stored as canonical base64 Data URIs, rendered in a dedicated IDE **Image Preview Pane**, and decoded back to raw binary files inside Mantra and Kali containers during execution/testing.
+* **Large-File IDE & MySQL Support:** Text files over 500 KB open as fast read-only previews in Ace, project dirty-checking uses a fast streaming FNV-1a hash (`projectFactory.js`), MySQL uses `LONGTEXT` columns + `--max_allowed_packet=268435456`, Express/Mantra/Kali accept `250 MB` payloads, and `mysqlLongPacketPatch.js` fixes >16 MB multi-packet row corruption in `mysql@2.3.2`.
+
+### 6. LTI 1.1, Security, Role Management & Course Administration
+* **Modern LTI 1.1 & Iframe Support:** Reverse-proxy-aware OAuth verification (`X-Forwarded-Proto` + HTTP/HTTPS fallback), `Content-Security-Policy: frame-ancestors *` + `SameSite=None; Secure` cookies, widened `LtiSessions` columns for long CCX URLs/nonces, `custom_*` parameter forwarding, and a clean `405` notice for accidental `GET` visits to `/lti/projects/:projectId`.
+* **Course Administration & Exports:** In-IDE **Clone Project**, **Export Submissions CSV** (with UTF-8 BOM and extracted student IDs from `main.py`), and CLI bulk `.zip` project import (`codeboard/scripts/import_projects.js`).
+* **Role & Endpoint Hardening:** Dedicated `/assign-roles` workflow restricted to project Owners and TAs, self-authorization checks on user projects/submissions/AI routes, masked emails in role search, and disabled legacy LTI debug endpoints.
+* **Password Reset & Legal Pages:** Token-based `/passwordreset` flow via Brevo transactional email (or Nodemailer SMTP) with reset links shown on failed sign-in, plus built-in `/legal` pages (Terms, Privacy, Acceptable Use).
+
+### 7. Containerized Operations, Watchdog, Backups & Weekly Reports
+* **Modern Docker Execution Architecture:** Full 6-service `docker compose` deployment with `socat` Docker-socket bridging, WebSocket binary frame decoding, Mantra event-stream reconnect watchdog, and Kali `EXIT`/`INT`/`TERM` cleanup traps.
+* **Automated Maintenance & Analytics:** [`healthcheck.sh`](healthcheck.sh) self-healing watchdog & orphan container pruner, [`backup_databases.sh`](backup_databases.sh) automated MySQL/MongoDB snapshots (with optional `rclone` cloud upload), [`weekly_report.py`](weekly_report.py) HTML/text usage & AI analytics emails, and systemd boot-timeout protection.
 
 ---
 
