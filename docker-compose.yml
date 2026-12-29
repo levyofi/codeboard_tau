@@ -1,9 +1,10 @@
 services:
   mysql:
     image: mysql:5.7
+    command: --max_allowed_packet=268435456
     restart: unless-stopped
     environment:
-      MYSQL_ROOT_PASSWORD: codeboard_root
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-codeboard_root}
       MYSQL_DATABASE: codeboard
       MYSQL_USER: codeboard
       MYSQL_PASSWORD: codeboard_pass
@@ -20,7 +21,7 @@ services:
     build: ./codeboard
     restart: unless-stopped
     ports:
-      - "3000:3000"
+      - "${PORT:-3000}:3000"
     environment:
       - NODE_ENV=development
       - PORT=3000
@@ -29,6 +30,12 @@ services:
       - BREVO_SENDER_EMAIL=${BREVO_SENDER_EMAIL:-}
       - BREVO_SENDER_NAME=${BREVO_SENDER_NAME:-}
       - BREVO_REPLY_TO=${BREVO_REPLY_TO:-}
+      - MAX_PROJECT_FILE_UPLOAD_MB=${MAX_PROJECT_FILE_UPLOAD_MB:-45}
+      - AI_PROVIDER=${AI_PROVIDER:-ollama}
+      - OLLAMA_HOST=${OLLAMA_HOST:-codeboard-ollama}
+      - OLLAMA_PORT=${OLLAMA_PORT:-11434}
+      - AI_MODEL=${AI_MODEL:-qwen2.5-coder:7b}
+      - AI_HEBREW_MODEL=${AI_HEBREW_MODEL:-aya-expanse:8b}
     depends_on:
       - mysql
       - mongo
@@ -46,6 +53,7 @@ services:
       - NODE_ENV=production
       - MANTRA_PATH=/tmp/projects
       - DockerHostPort=2375
+      - DOCKER_MEMORY_LIMIT_MB=${DOCKER_MEMORY_LIMIT_MB:-512}
     volumes:
       - ./mantra:/app
       - /app/node_modules
