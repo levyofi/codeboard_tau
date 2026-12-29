@@ -17,7 +17,7 @@ module.exports = function(sequelize, DataTypes) {
     {
       lastUId: DataTypes.INTEGER,
 
-      files: 'MEDIUMTEXT', // we're directly using the MySQL name 'MEDIUMTEXT' here; this might not be compatible with other database (e.g. postgre)
+      files: 'LONGTEXT', // we're directly using the MySQL name 'LONGTEXT' here; this might not be compatible with other database (e.g. postgre)
 
       isLastStoredByOwner: { // set this to true if the last version was stored by an owner and not the user herself
         type: DataTypes.BOOLEAN,

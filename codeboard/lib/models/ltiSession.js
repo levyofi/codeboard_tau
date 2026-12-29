@@ -11,10 +11,10 @@ module.exports = function(sequelize, DataTypes) {
   var LtiSession = sequelize.define(
     'LtiSession',
     {
-      userId: DataTypes.STRING,
-      lisResultSourcedid: DataTypes.STRING,
-      lisOutcomeServiceUrl: DataTypes.STRING,
-      oauthNonce: DataTypes.STRING,
+      userId: DataTypes.STRING(512),
+      lisResultSourcedid: DataTypes.TEXT,
+      lisOutcomeServiceUrl: DataTypes.TEXT,
+      oauthNonce: DataTypes.STRING(512),
       oauthTimestamp: DataTypes.STRING,
       oauthConsumerKey: DataTypes.STRING,
       oauthSignatureMethod: DataTypes.STRING,

@@ -33,10 +33,10 @@ module.exports = function(sequelize, DataTypes) {
       },
 
       // stores all the data from the user's project (as a big JSON array)
-      userFilesDump: 'MEDIUMTEXT', // Note: this 'hack' gets us the right data type for MYSQL; might not work with other DB systems
+      userFilesDump: 'LONGTEXT', // Note: this 'hack' gets us the right data type for MYSQL; might not work with other DB systems
 
       // stores the files that were hidden by the time of the submission
-      hiddenFilesDump: 'MEDIUMTEXT'// Note: this 'hack' gets us the right data type for MYSQL; might not work with other DB systems
+      hiddenFilesDump: 'LONGTEXT'// Note: this 'hack' gets us the right data type for MYSQL; might not work with other DB systems
     },
     {
       classMethods: {

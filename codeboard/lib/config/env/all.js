@@ -19,6 +19,12 @@ module.exports = {
   // where the default user profile pictures are located
   userProfileDefaultImagePath:'images/users/defaults',
 
+  // settings for project data and image file uploads (CSV/TXT/PNG/JPG by owners and TAs)
+  upload: {
+    maxProjectDataFileSizeMB: parseInt(process.env.MAX_PROJECT_FILE_UPLOAD_MB, 10) || 45,
+    allowedProjectDataExtensions: ['.csv', '.txt', '.png', '.jpg', '.jpeg']
+  },
+
   // settings of the MYSQL database
   db: {
     port: '3306',
@@ -48,7 +54,8 @@ module.exports = {
     ip: '127.0.0.1',
     url: 'http://127.0.0.1',
     port: 9090,
-    cookieName: 'CoboMantraId'
+    cookieName: 'CoboMantraId',
+    lectureDebugSessionTimeoutSeconds: 7200
   },
 
   // settings of the Kali service (for unit-testing programs)

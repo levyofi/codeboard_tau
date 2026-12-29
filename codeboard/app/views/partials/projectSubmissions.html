@@ -8,6 +8,11 @@
   </div>
 
   <div class="row" ng-show="submissionData.length > 0">
+    <div class="col-md-6">
+      <a ng-href="{{exportCsvUrl}}" target="_self" class="btn btn-primary" title="Export all submissions as CSV">
+        <span class="glyphicon glyphicon-download-alt"></span> Export CSV
+      </a>
+    </div>
     <div class="col-md-4 pull-right">
       <input type="text" placeholder="Filter by username" ng-model="usernameFilter" uib-typeahead="elem.username as elem.username for elem in submissionData | filter:{username:$viewValue} | limitTo:8" class="form-control">
     </div>

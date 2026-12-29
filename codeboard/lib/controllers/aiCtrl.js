@@ -43,6 +43,9 @@ exports.hintLadder = function(req, res) {
  * Body: { code: string, selection: string }
  */
 exports.predictOutput = function(req, res) {
+  if (req && typeof req.setTimeout === 'function') req.setTimeout(180000);
+  if (res && typeof res.setTimeout === 'function') res.setTimeout(180000);
+
   var projectId = req.params.projectId;
   var userName = getUsername(req);
   var code = req.body.code || '';
@@ -50,8 +53,9 @@ exports.predictOutput = function(req, res) {
   var lineNumber = req.body.lineNumber;
   var previousQuestions = req.body.previousQuestions || [];
   var targetFilename = req.body.targetFilename || 'main.py';
+  var clientFiles = Array.isArray(req.body.files) ? req.body.files : null;
 
-  aiService.getPredictOutputQuestion(projectId, userName, code, selection, previousQuestions, lineNumber, targetFilename)
+  aiService.getPredictOutputQuestion(projectId, userName, code, selection, previousQuestions, lineNumber, targetFilename, clientFiles)
     .then(function(result) {
       res.json(result);
     })

@@ -63,8 +63,8 @@ var createContainer = function createContainer(aContainerImage, aCommand, aWorki
       Runtime: 'runc',
       Binds: [aWorkingDir + ':' + aWorkingDir + ':ro'],
       NanoCpus: 500000000,           // 0.5 CPU core
-      Memory: 256 * 1024 * 1024,     // 256 MB hard cap
-      MemorySwap: 256 * 1024 * 1024, // 256 MB (no swap)
+      Memory: (parseInt(process.env.DOCKER_MEMORY_LIMIT_MB, 10) || 512) * 1024 * 1024,     // 512 MB hard cap (supports large datasets like 44 MB NationalNames.csv)
+      MemorySwap: (parseInt(process.env.DOCKER_MEMORY_LIMIT_MB, 10) || 512) * 1024 * 1024, // 512 MB (no swap)
       PidsLimit: 128,                // Fork bomb prevention with headroom for math/JVM thread pools
       ReadonlyRootfs: true,          // Read-only filesystem
       Tmpfs: {

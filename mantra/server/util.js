@@ -290,8 +290,25 @@ var getCodeboardConfigObjectFromDisk = function(aMantraId) {
 };
 
 
+var IMAGE_EXT_REGEX = /\.(png|jpe?g)$/i;
+var IMAGE_DATA_URI_REGEX = /^data:image\/(png|jpeg);base64,([A-Za-z0-9+/=]+)$/;
+
 /**
- * Writes an array of files 'aFiles' to disk at the location of 'aPath'. If needed folders
+ * Decodes base64 Data URI content back to a raw Buffer for supported binary image files.
+ * Returns non-image or plain-text content unmodified.
+ */
+var getWritableFileContent = function (filename, content) {
+  if (typeof content === 'string' && filename && IMAGE_EXT_REGEX.test(filename)) {
+    var match = IMAGE_DATA_URI_REGEX.exec(content);
+    if (match) {
+      return Buffer.from(match[2], 'base64');
+    }
+  }
+  return content;
+};
+
+/**
+ * Function writes all files given in aFiles to the path aPath. If sub-folders
  * of a file don't exist, the function will create them.
  * @param {Array} aFiles array of file objects where a file has properties {filename, content}
  * @param {string} aPath path were the files should be stored
@@ -308,7 +325,7 @@ var writeFilesToDisk = function (aFiles, aPath) {
     var p = new Promise(function (resolve, reject) {
 
       var filename = aFiles[i].filename;
-      var content = aFiles[i].content;
+      var content = getWritableFileContent(filename, aFiles[i].content);
 
       // the full path, including the filename
       var filePath = path.join(aPath, filename);

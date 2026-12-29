@@ -35,35 +35,91 @@ services.factory('ProjectFactory', ['$http', '$routeParams', '$q', '$log', 'Proj
     }
 
     /**
-     * Returns a SHA-256 hash of the current project object.
-     * @return {*} a string that is the hash
+     * Returns a fast streaming hash of the current project object.
+     * Uses two independent 32-bit FNV-1a accumulators without building a giant JSON string
+     * or running pure-JS SHA-256 over multi-megabyte data files.
+     * @return {string} a string that is the hash
      */
     var getHashOfProject = function() {
-
-
       var nodeArray = getNodeArray(getProject().files);
+      var h1 = 2166136261;
+      var h2 = 3735928559;
+      var totalLen = 0;
 
-      // Note: we only use certain elements of a project and files
-      // to determine if a user has changed something. This is neede,
-      // e.g. because a file has properties like 'selected' that should not
-      // be par of the hash calculation
-      var hashMe = [];
-      for(var i = 0; i < nodeArray.length; i++) {
+      var imul = Math.imul || function(a, b) {
+        var ah = (a >>> 16) & 0xffff;
+        var al = a & 0xffff;
+        var bh = (b >>> 16) & 0xffff;
+        var bl = b & 0xffff;
+        return ((al * bl) + (((ah * bl + al * bh) << 16) >>> 0) | 0);
+      };
 
-        var node = {
-          filename: nodeArray[i].filename,
-          path: nodeArray[i].path,
-          uniqueUId: nodeArray[i].uniqueUId,
-          parentUId: nodeArray[i].parentUId,
-          isFolder: nodeArray[i].isFolder,
-          content: nodeArray[i].content
+      var mix = function(val) {
+        h1 ^= val;
+        h1 = imul(h1, 16777619);
+        h2 ^= val;
+        h2 = imul(h2, 2246822519);
+      };
+
+      var feedStr = function(s, sampleLarge) {
+        if (s === undefined || s === null) {
+          mix(0);
+          return;
         }
+        var str = String(s);
+        var len = str.length;
+        totalLen += len;
+        mix(len);
 
-        hashMe.push(node);
+        // Hash 100% of characters up to 2 MB; for huge read-only data files (> 2 MB),
+        // hash full 32 KB head + full 32 KB tail + 65,536 strided interior samples.
+        if (!sampleLarge || len <= 2097152) {
+          for (var i = 0; i < len; i++) {
+            var c = str.charCodeAt(i);
+            h1 ^= c;
+            h1 = imul(h1, 16777619);
+            h2 ^= (c ^ (i & 255));
+            h2 = imul(h2, 2246822519);
+          }
+        } else {
+          var j;
+          for (j = 0; j < 32768; j++) {
+            var cHead = str.charCodeAt(j);
+            h1 ^= cHead;
+            h1 = imul(h1, 16777619);
+            h2 ^= (cHead ^ (j & 255));
+            h2 = imul(h2, 2246822519);
+          }
+          var step = Math.max(1, Math.floor((len - 65536) / 65536));
+          for (j = 32768; j < len - 32768; j += step) {
+            var cMid = str.charCodeAt(j);
+            h1 ^= cMid;
+            h1 = imul(h1, 16777619);
+            h2 ^= (cMid ^ (j & 255));
+            h2 = imul(h2, 2246822519);
+          }
+          for (j = len - 32768; j < len; j++) {
+            var cTail = str.charCodeAt(j);
+            h1 ^= cTail;
+            h1 = imul(h1, 16777619);
+            h2 ^= (cTail ^ (j & 255));
+            h2 = imul(h2, 2246822519);
+          }
+        }
+      };
+
+      for (var i = 0; i < nodeArray.length; i++) {
+        var node = nodeArray[i];
+        feedStr(node.filename, false);
+        feedStr(node.path, false);
+        mix(node.uniqueId || 0);
+        mix(node.parentUId || 0);
+        mix(node.isFolder ? 1 : 0);
+        mix(node.isHidden ? 1 : 0);
+        feedStr(node.content, true);
       }
 
-      var shaObj = new jsSHA(angular.toJson(hashMe), "TEXT");
-      return shaObj.getHash("SHA-256", "HEX");
+      return (h1 >>> 0).toString(16) + ':' + (h2 >>> 0).toString(16) + ':' + totalLen;
     }
 
 
@@ -295,6 +351,51 @@ services.factory('ProjectFactory', ['$http', '$routeParams', '$q', '$log', 'Proj
       } else {
         return null;
       }
+    };
+
+
+    /**
+     * Inserts a newly uploaded file (or updates an overwritten one) returned by the server
+     * directly into the in-memory project tree, keeping DB id and lastUId in sync.
+     * @param {object} aFileFromServer file payload returned by POST /api/projects/:id/files/upload
+     * @param {number} aNewLastUId updated lastUId from server
+     * @returns {object|null} the created or updated node
+     */
+    var upsertUploadedFile = function (aFileFromServer, aNewLastUId) {
+      if (!aFileFromServer) {
+        return null;
+      }
+
+      var wasModified = isProjectModified();
+      var existingNode = getProject().idToNodeMap[aFileFromServer.uniqueId];
+      var resultNode = null;
+
+      if (existingNode) {
+        existingNode.id = aFileFromServer.id;
+        existingNode.filename = aFileFromServer.filename;
+        existingNode.path = aFileFromServer.path;
+        existingNode.content = aFileFromServer.content;
+        existingNode.isHidden = !!aFileFromServer.isHidden;
+        existingNode.filename_annotated = existingNode.filename + getNodeAnnotation(existingNode);
+        existingNode.session = null;
+        existingNode.isLargePreview = false;
+        existingNode.isImagePreview = false;
+        resultNode = existingNode;
+      } else {
+        resultNode = addNodeFromDB(aFileFromServer.parentUId, aFileFromServer);
+      }
+
+      if (typeof aNewLastUId === 'number' && aNewLastUId > (getProject().lastUId || 0)) {
+        getProject().lastUId = aNewLastUId;
+      }
+
+      // If there were no unsaved edits before the upload, update the baseline hash
+      // because the uploaded file is already persisted in the database.
+      if (!wasModified) {
+        setHashOfProject();
+      }
+
+      return resultNode;
     };
 
 
@@ -718,13 +819,18 @@ services.factory('ProjectFactory', ['$http', '$routeParams', '$q', '$log', 'Proj
      * @param runCleanCompile if true, a clean compile will be executed, otherwise a regular compilation
      * @returns a promise that resolves when a the compilation result is received
      */
-    var compileProject = function (runCleanCompile, isDebugWatch, isDebugInteractive, debugBreakpoints) {
+    var compileProject = function (runCleanCompile, isDebugWatch, isDebugInteractive, debugBreakpoints, isLectureMode, isInteractiveRepl) {
 
       var payload = getPayloadForCompilation(runCleanCompile);
       payload.debugWatch = true;
-      if (isDebugInteractive) {
+      if (isInteractiveRepl) {
+        payload.interactiveRepl = true;
+      } else if (isDebugInteractive) {
         payload.debugInteractive = true;
         payload.debugBreakpoints = Array.isArray(debugBreakpoints) ? debugBreakpoints : [];
+        if (isLectureMode) {
+          payload.lectureMode = true;
+        }
       }
 
       // create the promise that is returned
@@ -963,6 +1069,7 @@ services.factory('ProjectFactory', ['$http', '$routeParams', '$q', '$log', 'Proj
       getProject: getProject,
       addFile: addFile,
       addFolder: addFolder,
+      upsertUploadedFile: upsertUploadedFile,
       renameNode: renameNode,
       removeNode: removeNode,
       getNode: getNode,

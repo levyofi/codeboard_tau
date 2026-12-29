@@ -1,5 +1,7 @@
 'use strict';
 
+require('./lib/patches/mysqlLongPacketPatch');
+
 var express = require('express'),
   path = require('path'),
   fs = require('fs'),
@@ -100,8 +102,8 @@ if(env == 'production') {
 
 
 app.use(busboy());
-app.use(bodyParser.json({limit: '50mb'}));
-app.use(bodyParser.urlencoded({limit: '50mb', extended: true}));
+app.use(bodyParser.json({limit: '250mb'}));
+app.use(bodyParser.urlencoded({limit: '250mb', extended: true}));
 app.use(expressValidator());
 
 
@@ -172,6 +174,72 @@ require('./lib/routes')(app);
 
 var db = require('./lib/models');
 
+// Ensure existing databases upgrade MEDIUMTEXT columns (16MB max) to LONGTEXT (supports 45MB+ files)
+var ensureLongTextColumns = function() {
+  var Promise = require('bluebird');
+  var targets = [
+    { table: 'Files', column: 'content' },
+    { table: 'UserProjects', column: 'files' },
+    { table: 'Submissions', column: 'userFilesDump' },
+    { table: 'Submissions', column: 'hiddenFilesDump' }
+  ];
+
+  return Promise.each(targets, function(t) {
+    return db.sequelize.query(
+      "SELECT DATA_TYPE, CHARACTER_SET_NAME, COLLATION_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '" + t.table + "' AND COLUMN_NAME = '" + t.column + "'"
+    ).then(function(rows) {
+      var col = rows && rows[0] && rows[0][0] ? rows[0][0] : (rows && rows[0] ? rows[0] : null);
+      if (col && col.DATA_TYPE && col.DATA_TYPE.toLowerCase() !== 'longtext') {
+        var charsetClause = '';
+        if (col.CHARACTER_SET_NAME) {
+          charsetClause += ' CHARACTER SET ' + col.CHARACTER_SET_NAME;
+          if (col.COLLATION_NAME) {
+            charsetClause += ' COLLATE ' + col.COLLATION_NAME;
+          }
+        }
+        console.log('Upgrading ' + t.table + '.' + t.column + ' column from ' + col.DATA_TYPE + ' to LONGTEXT' + charsetClause + '...');
+        return db.sequelize.query('ALTER TABLE `' + t.table + '` MODIFY COLUMN `' + t.column + '` LONGTEXT' + charsetClause);
+      }
+    }).catch(function(err) {
+      console.warn('Warning: could not verify/upgrade ' + t.table + '.' + t.column + ' column type:', err && err.message ? err.message : err);
+    });
+  });
+};
+
+// Ensure existing databases upgrade LtiSessions columns to hold long CCX URLs and identifiers
+var ensureLtiSessionColumns = function() {
+  return db.sequelize.query(
+    "SELECT COLUMN_NAME, DATA_TYPE, CHARACTER_MAXIMUM_LENGTH FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'LtiSessions' AND COLUMN_NAME IN ('lisOutcomeServiceUrl', 'lisResultSourcedid', 'userId', 'oauthNonce')"
+  ).then(function(rows) {
+    var colRows = (rows && Array.isArray(rows[0])) ? rows[0] : rows;
+    if (!Array.isArray(colRows) || colRows.length === 0) {
+      return;
+    }
+
+    var alterClauses = [];
+    colRows.forEach(function(col) {
+      var name = col.COLUMN_NAME;
+      var dtype = col.DATA_TYPE ? col.DATA_TYPE.toLowerCase() : '';
+      var maxLen = Number(col.CHARACTER_MAXIMUM_LENGTH || 0);
+
+      if ((name === 'lisOutcomeServiceUrl' || name === 'lisResultSourcedid') &&
+          dtype !== 'text' && dtype !== 'mediumtext' && dtype !== 'longtext') {
+        alterClauses.push('MODIFY COLUMN `' + name + '` TEXT CHARACTER SET utf8 COLLATE utf8_general_ci');
+      } else if ((name === 'userId' || name === 'oauthNonce') &&
+                 dtype === 'varchar' && maxLen > 0 && maxLen < 512) {
+        alterClauses.push('MODIFY COLUMN `' + name + '` VARCHAR(512) CHARACTER SET utf8 COLLATE utf8_general_ci');
+      }
+    });
+
+    if (alterClauses.length > 0) {
+      console.log('Upgrading LtiSessions columns (' + alterClauses.join(', ') + ')...');
+      return db.sequelize.query('ALTER TABLE `LtiSessions` ' + alterClauses.join(', '));
+    }
+  }).catch(function(err) {
+    console.warn('Warning: could not verify/upgrade LtiSessions column types:', err && err.message ? err.message : err);
+  });
+};
+
 if (env == 'development') {
   // Disable the foreign key constraints before trying to sync the models.
   // Otherwise, we're likely to violate a constraint while dropping a table.
@@ -182,28 +250,36 @@ if (env == 'development') {
     .then(function() {
       return db.sequelize.query('SET FOREIGN_KEY_CHECKS = 1');
     })
-    .spread(function(res, meta) {
-      if (false) {
-        throw err[0]
-      } else {
-        server.listen(config.port, function () {
+    .then(function() {
+      return ensureLongTextColumns();
+    })
+    .then(function() {
+      return ensureLtiSessionColumns();
+    })
+    .then(function() {
+      server.listen(config.port, function () {
 
-          // add the template projects to the db; note that this is an async operation
-          var templateProjects = require('./lib/config/dbTemplateProjects.js');
-          templateProjects.addAllTemplateProjects();
+        // add the template projects to the db; note that this is an async operation
+        var templateProjects = require('./lib/config/dbTemplateProjects.js');
+        templateProjects.addAllTemplateProjects();
 
-          console.log('Codeboard server listening on port %d in %s mode', config.port, app.get('env'));
-        });
-      }
+        console.log('Codeboard server listening on port %d in %s mode', config.port, app.get('env'));
+      });
     });
   }
 
 
 if(env == 'production') {
-  // start the server
-  server.listen(config.port, function () {
-    console.log('Codeboard server listening on port %d in %s mode', config.port, app.get('env'));
-  });
+  ensureLongTextColumns()
+    .then(function() {
+      return ensureLtiSessionColumns();
+    })
+    .then(function() {
+      // start the server
+      server.listen(config.port, function () {
+        console.log('Codeboard server listening on port %d in %s mode', config.port, app.get('env'));
+      });
+    });
 }
 
 

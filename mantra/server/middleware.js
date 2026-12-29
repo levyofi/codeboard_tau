@@ -458,11 +458,42 @@ var setCookie = function setCookie (req, res, next) {
 };
 
 
+/**
+ * Returns a copy of language timeout settings, optionally extending session timeout
+ * up to config.maxSessionTimeout for authorized streaming sessions.
+ * @param {Object} aLangTimeoutSettings
+ * @param {boolean} aStream
+ * @param {*} aRequestedTimeout
+ * @returns {{cpu: number, session: number, sessionNoStream: number}}
+ */
+var resolveTimeoutSettings = function resolveTimeoutSettings (aLangTimeoutSettings, aStream, aRequestedTimeout) {
+  var timeoutSettings = {
+    cpu: aLangTimeoutSettings.cpu,
+    session: aLangTimeoutSettings.session,
+    sessionNoStream: aLangTimeoutSettings.sessionNoStream
+  };
+
+  if (aStream && aRequestedTimeout !== undefined && aRequestedTimeout !== null) {
+    var isNumericInput = typeof aRequestedTimeout === 'number' ||
+      (typeof aRequestedTimeout === 'string' && /^\d+$/.test(aRequestedTimeout.trim()));
+    if (isNumericInput) {
+      var parsedTimeout = Math.floor(Number(aRequestedTimeout));
+      var maxSessionTimeout = config.maxSessionTimeout || 7200;
+      if (isFinite(parsedTimeout) && parsedTimeout > timeoutSettings.session) {
+        timeoutSettings.session = Math.min(parsedTimeout, maxSessionTimeout);
+      }
+    }
+  }
+
+  return timeoutSettings;
+};
+
+
 var createContainer = function createContainer (req, res, next) {
 
 
   var imageName = languages.getLanguageProperties(req.mantra.language).dockerImage;
-  var timeoutSettings = languages.getLanguageProperties(req.mantra.language).timeoutSettings;
+  var langTimeoutSettings = languages.getLanguageProperties(req.mantra.language).timeoutSettings;
 
   var relativeDir = languages.getLanguageProperties(req.mantra.language).dockerWorkingDirRel;
   var mantraDir = path.join(config.mantraPath, req.mantra.mantraId, relativeDir);
@@ -470,7 +501,13 @@ var createContainer = function createContainer (req, res, next) {
   // check if the container's IO should be streamed via Websocket (if not we must attach to the container on the server)
   req.mantra.stream = (req.body.stream == undefined || req.body.stream);
 
-  logger.debug('middlewarejs.createContainer: Streaming option: ' + req.mantra.stream);
+  var timeoutSettings = resolveTimeoutSettings(
+    langTimeoutSettings,
+    req.mantra.stream,
+    req.body ? req.body.sessionTimeout : undefined
+  );
+
+  logger.debug('middlewarejs.createContainer: Streaming option: ' + req.mantra.stream + ', session timeout: ' + timeoutSettings.session + 's');
 
   docker.createContainer(imageName, req.mantra.command, mantraDir, req.mantra.stream, timeoutSettings)
     .then(function(successResult) {
@@ -700,6 +737,7 @@ module.exports = {
   getRunCommand: getRunCommand,
   getCmdForTestAction: getCmdForTestAction,
   setCookie: setCookie,
+  resolveTimeoutSettings: resolveTimeoutSettings,
   createContainer: createContainer,
   startContainer: startContainer,
   stopContainer: stopContainer,

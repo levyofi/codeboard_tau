@@ -59,6 +59,9 @@ var all = {
   // the maximum valid life time of a mantra id (in seconds)
   maxLifeTimeForMantraId: 1800,
 
+  // maximum allowed session timeout (in seconds) for privileged lecture debug sessions (2 hours)
+  maxSessionTimeout: 7200,
+
   // configuration of the Docker Remote API
   docker: {
     // the Url of the Docker Remote API

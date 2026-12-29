@@ -257,5 +257,156 @@ var getSubmissionById = function(submissionId) {
     });
 };
 
+/**
+ * Escapes a single value for safe inclusion in a CSV cell.
+ */
+var _escapeCsvCell = function(value) {
+  if (value === null || typeof value === 'undefined') {
+    return '';
+  }
+  var str = String(value);
+  if (str.indexOf('"') !== -1 || str.indexOf(',') !== -1 || str.indexOf('\n') !== -1 || str.indexOf('\r') !== -1) {
+    return '"' + str.replace(/"/g, '""') + '"';
+  }
+  return str;
+};
+
+
+/**
+ * Extracts a student ID from main.py inside userFilesDump (e.g., `my_id = 123456789`).
+ */
+var _extractStudentIdFromDump = function(userFilesDump) {
+  if (!userFilesDump) {
+    return '';
+  }
+  var files;
+  try {
+    files = typeof userFilesDump === 'string' ? JSON.parse(userFilesDump) : userFilesDump;
+  } catch (e) {
+    return '';
+  }
+  if (!Array.isArray(files)) {
+    return '';
+  }
+
+  var mainContent = null;
+  for (var i = 0; i < files.length; i++) {
+    if (files[i] && files[i].filename && files[i].filename.toLowerCase() === 'main.py') {
+      mainContent = files[i].content || '';
+      break;
+    }
+  }
+  if (!mainContent) {
+    return '';
+  }
+
+  // Prefer explicit my_id / student_id assignments before falling back to generic id
+  var match = mainContent.match(/^\s*(?:my_id|student_id)\s*=\s*["']?([^"'#\r\n]+)["']?/im);
+  if (!match) {
+    match = mainContent.match(/^\s*id\s*=\s*["']?([^"'#\r\n]+)["']?/im);
+  }
+  return match ? match[1].trim() : '';
+};
+
+
+/**
+ * Exports all submissions for a project as a CSV string, including user email,
+ * name, LTI user ID, and student ID extracted from main.py.
+ */
+var exportSubmissionsCsvForProject = function(projectId, baseUrl) {
+  var origin = baseUrl || 'https://codeboard.lifetau.cc';
+
+  return db.Submission
+    .findAll({
+      attributes: [['id', 'submissionId'], 'ltiSessionId', 'hasResult', 'testResult', 'numTestsPassed', 'numTestsFailed', 'createdAt', 'projectId', 'userFilesDump'],
+      where: { projectId: projectId },
+      include: [
+        {
+          model: db.User,
+          as: 'user',
+          attributes: ['id', 'username', 'name', 'email']
+        },
+        {
+          model: db.LtiSession,
+          as: 'ltiSession',
+          attributes: ['userId']
+        }
+      ]
+    })
+    .then(function(submissions) {
+      var headers = [
+        'Username',
+        'Name',
+        'Email',
+        'Student ID (main.py)',
+        'LTI User ID',
+        'Submission ID',
+        'Created',
+        'Result',
+        'Tests Passed',
+        'Tests Failed',
+        'LTI',
+        'Submission URL'
+      ];
+
+      var records = submissions.map(function(sub) {
+        var username = sub.user ? sub.user.username : '#anonymous';
+        var name = (sub.user && sub.user.name) ? sub.user.name : '';
+        var email = (sub.user && sub.user.email) ? sub.user.email : '';
+        var ltiUserId = (sub.ltiSession && sub.ltiSession.userId) ? sub.ltiSession.userId : '';
+        var submissionId = sub.get('submissionId');
+        var createdAt = sub.createdAt ? new Date(sub.createdAt).toISOString() : '';
+
+        return {
+          username: username,
+          name: name,
+          email: email,
+          studentId: _extractStudentIdFromDump(sub.userFilesDump),
+          ltiUserId: ltiUserId,
+          submissionId: submissionId,
+          createdAt: createdAt,
+          createdTime: sub.createdAt ? new Date(sub.createdAt).getTime() : 0,
+          testResult: sub.testResult === -1 ? '' : sub.testResult,
+          numTestsPassed: sub.numTestsPassed === -1 ? '' : sub.numTestsPassed,
+          numTestsFailed: sub.numTestsFailed === -1 ? '' : sub.numTestsFailed,
+          isLti: (sub.ltiSessionId !== -1 && sub.ltiSessionId !== null) ? 'yes' : 'no',
+          url: origin + '/projects/' + projectId + '/submissions/' + submissionId
+        };
+      });
+
+      records.sort(function(a, b) {
+        var ua = a.username.toLowerCase();
+        var ub = b.username.toLowerCase();
+        if (ua < ub) { return -1; }
+        if (ua > ub) { return 1; }
+        return b.createdTime - a.createdTime;
+      });
+
+      var rows = [headers.join(',')];
+      for (var i = 0; i < records.length; i++) {
+        var r = records[i];
+        rows.push([
+          _escapeCsvCell(r.username),
+          _escapeCsvCell(r.name),
+          _escapeCsvCell(r.email),
+          _escapeCsvCell(r.studentId),
+          _escapeCsvCell(r.ltiUserId),
+          _escapeCsvCell(r.submissionId),
+          _escapeCsvCell(r.createdAt),
+          _escapeCsvCell(r.testResult),
+          _escapeCsvCell(r.numTestsPassed),
+          _escapeCsvCell(r.numTestsFailed),
+          _escapeCsvCell(r.isLti),
+          _escapeCsvCell(r.url)
+        ].join(','));
+      }
+
+      // Prepend UTF-8 BOM so Excel opens non-ASCII text cleanly
+      return '\uFEFF' + rows.join('\r\n') + '\r\n';
+    });
+};
+
+
 exports.getAllSubmissionsForProject = getAllSubmissionsForProject;
 exports.getSubmissionById = getSubmissionById;
+exports.exportSubmissionsCsvForProject = exportSubmissionsCsvForProject;

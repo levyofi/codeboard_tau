@@ -15,6 +15,8 @@ var CODEX_PORT = parseInt(process.env.CODEX_PORT || '11435', 10);
 var OLLAMA_HOST = process.env.OLLAMA_HOST || 'codeboard-ollama';
 var OLLAMA_PORT = parseInt(process.env.OLLAMA_PORT || '11434', 10);
 var AI_MODEL = process.env.AI_MODEL || 'qwen2.5-coder:7b';
+var AI_HEBREW_MODEL = process.env.AI_HEBREW_MODEL || 'aya-expanse:8b';
+var resolvedOllamaHost = null;
 
 /**
  * Dynamically resolves the host machine IP from the container default gateway
@@ -68,6 +70,9 @@ function isLikelyNonPython(code) {
   if (!code || typeof code !== 'string') return true;
   var trimmed = code.trim();
   if (!trimmed) return true;
+  if (/^data:image\/(png|jpeg);base64,/i.test(trimmed)) {
+    return true;
+  }
   // If it starts with JSON array or object
   if (/^\s*[\[\{]/.test(trimmed) && /[\]\}]\s*$/.test(trimmed)) {
     return true;
@@ -128,27 +133,143 @@ var aiTutorLogSchema = new Schema({
 var AiTutorLogModel = mongoose.model('aitutorlog', aiTutorLogSchema);
 
 /**
+ * Checks whether text contains Hebrew characters.
+ */
+function containsHebrew(text) {
+  return typeof text === 'string' && /[\u0590-\u05FF]/.test(text);
+}
+
+/**
+ * Checks whether an LLM reply contains stray non-Hebrew/non-English scripts
+ * (such as Cyrillic, Arabic, CJK, extended Latin diacritics, or replacement chars)
+ * outside fenced/inline code blocks.
+ */
+function hasScriptContamination(text) {
+  if (!text || typeof text !== 'string') return false;
+  var prose = text
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`[^`\n]+`/g, ' ');
+  return /[\u0400-\u04FF\u0600-\u06FF\u0750-\u077F\u4E00-\u9FFF\u3400-\u4DBF\u3040-\u30FF\uAC00-\uD7AF\u0100-\u024F\uFFFD]/.test(prose);
+}
+
+/**
+ * Strips stray non-Hebrew/non-ASCII characters outside code blocks as a last-resort safeguard.
+ */
+function sanitizeContaminatedText(text) {
+  if (!text || typeof text !== 'string') return text;
+  var parts = text.split(/(```[\s\S]*?```|`[^`\n]+`)/g);
+  for (var i = 0; i < parts.length; i++) {
+    if (i % 2 === 0) {
+      parts[i] = parts[i].replace(/[\u0400-\u04FF\u0600-\u06FF\u0750-\u077F\u4E00-\u9FFF\u3400-\u4DBF\u3040-\u30FF\uAC00-\uD7AF\u0100-\u024F\uFFFD]+/g, '');
+    }
+  }
+  return parts.join('');
+}
+
+/**
+ * Extracts streamed text delta or completed content from a single SSE/NDJSON line.
+ */
+function parseOllamaStreamLine(rawLine, useNativeChatApi) {
+  var line = (rawLine || '').trim();
+  if (!line) return { done: false, content: '' };
+
+  if (line.indexOf('data:') === 0) {
+    line = line.substring(5).trim();
+  }
+  if (!line || line === '[DONE]') {
+    return { done: line === '[DONE]', content: '' };
+  }
+
+  var parsed;
+  try {
+    parsed = JSON.parse(line);
+  } catch (e) {
+    return { done: false, content: '' };
+  }
+
+  if (parsed && parsed.error) {
+    var errMsg = (typeof parsed.error === 'string') ? parsed.error : (parsed.error.message || 'Ollama stream error');
+    return { error: errMsg };
+  }
+
+  if (useNativeChatApi) {
+    var msgContent = (parsed && parsed.message && typeof parsed.message.content === 'string')
+      ? parsed.message.content
+      : '';
+    return { done: Boolean(parsed && parsed.done), content: msgContent };
+  }
+
+  var deltaContent = '';
+  var finished = false;
+  if (parsed && parsed.choices && parsed.choices.length > 0) {
+    var choice = parsed.choices[0];
+    if (choice.delta && typeof choice.delta.content === 'string') {
+      deltaContent = choice.delta.content;
+    } else if (choice.message && typeof choice.message.content === 'string') {
+      deltaContent = choice.message.content;
+    }
+    if (choice.finish_reason) {
+      finished = true;
+    }
+  }
+  return { done: finished, content: deltaContent };
+}
+
+/**
  * Generic helper to send request to LLM backend (Codex or Ollama)
  */
-function queryOllama(messages, temperature, retries) {
+function queryOllama(messages, temperature, retries, modelOverride, extraOptions) {
   if (typeof retries !== 'number') retries = 2;
 
+  var opts = (extraOptions && typeof extraOptions === 'object') ? extraOptions : {};
+  if (modelOverride && typeof modelOverride === 'object') {
+    opts = modelOverride;
+    modelOverride = opts.model;
+  }
+
   var isCodex = (AI_PROVIDER === 'codex');
-  var targetHost = isCodex ? getDockerHostIp() : OLLAMA_HOST;
+  var targetHost = isCodex ? getDockerHostIp() : (resolvedOllamaHost || OLLAMA_HOST);
   var targetPort = isCodex ? CODEX_PORT : OLLAMA_PORT;
-  var targetModel = isCodex ? 'codex' : AI_MODEL;
+  var targetModel = isCodex ? 'codex' : (modelOverride || AI_MODEL);
+  var useNativeChatApi = !isCodex && targetModel.indexOf('qwen3') === 0;
+  var useStream = !isCodex && (opts.stream !== false);
+  var tempVal = typeof temperature === 'number' ? temperature : 0.3;
+  var maxTokens = (typeof opts.maxTokens === 'number' && opts.maxTokens > 0) ? opts.maxTokens : null;
+  var totalTimeoutMs = (typeof opts.timeoutMs === 'number' && opts.timeoutMs > 0) ? opts.timeoutMs : 120000;
+  var idleTimeoutMs = (typeof opts.idleTimeoutMs === 'number' && opts.idleTimeoutMs > 0)
+    ? opts.idleTimeoutMs
+    : (useStream ? 45000 : totalTimeoutMs);
 
   return new Promise(function(resolve, reject) {
-    var payload = JSON.stringify({
-      model: targetModel,
-      messages: messages,
-      temperature: typeof temperature === 'number' ? temperature : 0.3
-    });
+    var settled = false;
+    var totalTimer = null;
+
+    var requestBody;
+    if (useNativeChatApi) {
+      var nativeOpts = { temperature: tempVal };
+      if (maxTokens) nativeOpts.num_predict = maxTokens;
+      requestBody = {
+        model: targetModel,
+        messages: messages,
+        stream: useStream,
+        think: false,
+        options: nativeOpts
+      };
+    } else {
+      requestBody = {
+        model: targetModel,
+        messages: messages,
+        temperature: tempVal
+      };
+      if (useStream) requestBody.stream = true;
+      if (maxTokens) requestBody.max_tokens = maxTokens;
+    }
+    var payload = JSON.stringify(requestBody);
 
     var options = {
       hostname: targetHost,
       port: targetPort,
-      path: '/v1/chat/completions',
+      path: useNativeChatApi ? '/api/chat' : '/v1/chat/completions',
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -156,54 +277,150 @@ function queryOllama(messages, temperature, retries) {
       }
     };
 
+    var cleanup = function(reqRef) {
+      if (totalTimer) {
+        clearTimeout(totalTimer);
+        totalTimer = null;
+      }
+      if (reqRef) {
+        try { reqRef.setTimeout(0); } catch (e) {}
+      }
+    };
+
     var req = http.request(options, function(res) {
-      var body = '';
+      var rawChunks = [];
+      var streamBuffer = '';
+      var streamedText = '';
+      var streamError = null;
+      var contentType = (res.headers && res.headers['content-type']) ? String(res.headers['content-type']).toLowerCase() : '';
+      var expectStream = useStream && res.statusCode === 200 && (
+        contentType.indexOf('event-stream') !== -1 ||
+        contentType.indexOf('ndjson') !== -1 ||
+        contentType.indexOf('stream') !== -1 ||
+        contentType === ''
+      );
+
       res.on('data', function(chunk) {
-        body += chunk;
+        if (settled) return;
+        var buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), 'utf8');
+        rawChunks.push(buf);
+
+        if (expectStream) {
+          streamBuffer += buf.toString('utf8');
+          var lines = streamBuffer.split('\n');
+          streamBuffer = lines.pop() || '';
+          for (var i = 0; i < lines.length; i++) {
+            var parsedLine = parseOllamaStreamLine(lines[i], useNativeChatApi);
+            if (parsedLine.error) {
+              streamError = parsedLine.error;
+              break;
+            }
+            if (parsedLine.content) {
+              streamedText += parsedLine.content;
+            }
+          }
+        }
       });
+
       res.on('end', function() {
+        if (settled) return;
+        settled = true;
+        cleanup(req);
+
+        if (expectStream && streamBuffer.trim() && !streamError) {
+          var tailLine = parseOllamaStreamLine(streamBuffer, useNativeChatApi);
+          if (tailLine.error) streamError = tailLine.error;
+          else if (tailLine.content) streamedText += tailLine.content;
+        }
+
+        if (streamError) {
+          return reject(new Error(streamError));
+        }
+
+        var body = Buffer.concat(rawChunks).toString('utf8');
+        if (expectStream && streamedText.length > 0) {
+          return resolve(streamedText);
+        }
+
         try {
           var parsed = JSON.parse(body);
-          if (parsed && parsed.choices && parsed.choices.length > 0) {
+          if (useNativeChatApi && parsed && parsed.message && typeof parsed.message.content === 'string') {
+            resolve(parsed.message.content);
+          } else if (parsed && parsed.choices && parsed.choices.length > 0 && parsed.choices[0].message) {
             resolve(parsed.choices[0].message.content);
           } else if (parsed && parsed.error) {
-            reject(new Error(parsed.error.message || (isCodex ? 'Codex' : 'Ollama') + ' API error'));
+            var errMsg = (typeof parsed.error === 'string') ? parsed.error : (parsed.error.message || (isCodex ? 'Codex' : 'Ollama') + ' API error');
+            reject(new Error(errMsg));
+          } else if (expectStream && body.indexOf('data:') !== -1) {
+            // Fallback SSE scan if stream chunks had no content
+            resolve(streamedText);
           } else {
             reject(new Error('Unexpected ' + (isCodex ? 'Codex' : 'Ollama') + ' response format'));
           }
         } catch (e) {
-          reject(new Error('Failed to parse ' + (isCodex ? 'Codex' : 'Ollama') + ' JSON: ' + e.message + ' (Raw: ' + body.substring(0, 200) + ')'));
+          if (expectStream && streamedText.length > 0) {
+            resolve(streamedText);
+          } else {
+            reject(new Error('Failed to parse ' + (isCodex ? 'Codex' : 'Ollama') + ' JSON: ' + e.message + ' (Raw: ' + body.substring(0, 200) + ')'));
+          }
         }
       });
     });
 
+    var triggerRetryOrReject = function(logLabel, errToThrow, isTimeout) {
+      if (settled) return;
+      settled = true;
+      cleanup(req);
+      try { req.abort(); } catch (e) {}
+
+      var allowRetry = !isTimeout || opts.retryOnTimeout !== false;
+      if (retries > 0 && allowRetry) {
+        console.warn('[queryAiBackend] ' + logLabel + ', retrying in 600ms... (' + retries + ' attempts left)');
+        setTimeout(function() {
+          queryOllama(messages, temperature, retries - 1, modelOverride, opts).then(resolve, reject);
+        }, 600);
+      } else {
+        reject(errToThrow);
+      }
+    };
+
     req.on('error', function(err) {
+      if (settled) return;
+      if (!isCodex && err && (err.code === 'EAI_AGAIN' || err.code === 'ENOTFOUND') && !resolvedOllamaHost) {
+        settled = true;
+        cleanup(req);
+        var fallbackIp = getDockerHostIp();
+        if (fallbackIp && fallbackIp !== targetHost) {
+          console.warn('[queryAiBackend] DNS lookup failed for ' + targetHost + ', falling back to Docker host ' + fallbackIp);
+          resolvedOllamaHost = fallbackIp;
+          return queryOllama(messages, temperature, retries, modelOverride, opts).then(resolve, reject);
+        }
+      }
       if (isCodex && retries === 0) {
+        settled = true;
+        cleanup(req);
         console.warn('[queryAiBackend] Codex bridge failed (' + (err && err.message) + '), falling back to Ollama...');
         AI_PROVIDER = 'ollama';
-        return queryOllama(messages, temperature, 1).then(resolve, reject);
+        return queryOllama(messages, temperature, 1, modelOverride, opts).then(resolve, reject);
       }
-      if (retries > 0) {
-        console.warn('[queryAiBackend] Transient network error (' + (err && err.message) + '), retrying in 600ms... (' + retries + ' attempts left)');
-        setTimeout(function() {
-          queryOllama(messages, temperature, retries - 1).then(resolve, reject);
-        }, 600);
-      } else {
-        reject(err);
-      }
+      triggerRetryOrReject('Transient network error (' + (err && err.message) + ')', err, false);
     });
 
-    req.setTimeout(90000, function() {
-      req.abort();
-      if (retries > 0) {
-        console.warn('[queryAiBackend] Request timed out, retrying in 600ms... (' + retries + ' attempts left)');
-        setTimeout(function() {
-          queryOllama(messages, temperature, retries - 1).then(resolve, reject);
-        }, 600);
-      } else {
-        reject(new Error('Request timed out to ' + (isCodex ? 'Codex' : 'Ollama')));
-      }
+    req.setTimeout(idleTimeoutMs, function() {
+      triggerRetryOrReject(
+        'Request timed out (no data for ' + Math.round(idleTimeoutMs / 1000) + 's)',
+        new Error('Request timed out to ' + (isCodex ? 'Codex' : 'Ollama')),
+        true
+      );
     });
+
+    totalTimer = setTimeout(function() {
+      triggerRetryOrReject(
+        'Request exceeded ' + Math.round(totalTimeoutMs / 1000) + 's total limit',
+        new Error('Request timed out to ' + (isCodex ? 'Codex' : 'Ollama')),
+        true
+      );
+    }, totalTimeoutMs);
 
     req.write(payload);
     req.end();
@@ -298,6 +515,174 @@ function logInteraction(projectId, userName, action, hintLevel, errorType, promp
 }
 
 /**
+ * Strips leading slashes, "./", and "Root/" prefixes from a Codeboard file path.
+ */
+function stripRootPrefix(filePath) {
+  if (!filePath || typeof filePath !== 'string') return '';
+  return filePath
+    .replace(/\\/g, '/')
+    .replace(/^\/+/, '')
+    .replace(/^(?:\.\/)+/, '')
+    .replace(/^Root\//, '')
+    .replace(/^(?:\.\/)+/, '');
+}
+
+/**
+ * Builds the Python environment setup snippet shared by AI Tutor runners so
+ * relative paths (e.g. pd.read_csv("grades.csv")) resolve seamlessly under Root/.
+ */
+function buildPythonEnvPreamble() {
+  return [
+    'def setup_cobo_environment(script_dir, project_dir, target_dir=None):',
+    '    import builtins',
+    '    orig_open = builtins.open',
+    '',
+    '    def _strip_root_prefix(p):',
+    '        p = p.replace("\\\\", "/")',
+    '        while p.startswith("./"):',
+    '            p = p[2:]',
+    '        if p.startswith("Root/"):',
+    '            return p[5:]',
+    '        return p',
+    '',
+    '    def cobo_open(file, *args, **kwargs):',
+    '        raw_mode = args[0] if args else kwargs.get("mode", "r")',
+    '        mode = raw_mode if isinstance(raw_mode, str) else "r"',
+    '        raw_path = os.fspath(file) if isinstance(file, (str, os.PathLike)) else None',
+    '        file_str = raw_path if isinstance(raw_path, str) else None',
+    '        if file_str:',
+    '            if any(m in mode for m in ("w", "a", "+", "x")):',
+    '                try:',
+    '                    return orig_open(file, *args, **kwargs)',
+    '                except OSError as e:',
+    '                    if getattr(e, "errno", None) == 30:',
+    '                        clean_rel = _strip_root_prefix(file_str).lstrip("/")',
+    '                        tmp_target = os.path.join("/tmp", "cobo_out", clean_rel)',
+    '                        os.makedirs(os.path.dirname(tmp_target), exist_ok=True)',
+    '                        return orig_open(tmp_target, *args, **kwargs)',
+    '                    raise',
+    '',
+    '            if not os.path.isabs(file_str):',
+    '                clean_rel = _strip_root_prefix(file_str).lstrip("/")',
+    '                candidates = [',
+    '                    file_str,',
+    '                    os.path.join(project_dir, file_str),',
+    '                ]',
+    '                if target_dir:',
+    '                    candidates.append(os.path.join(target_dir, clean_rel))',
+    '                candidates.extend([',
+    '                    os.path.join(project_dir, "Root", clean_rel),',
+    '                    os.path.join(script_dir, clean_rel),',
+    '                    os.path.join("/tmp", "cobo_out", clean_rel),',
+    '                ])',
+    '                for cand in candidates:',
+    '                    if os.path.isfile(cand):',
+    '                        try:',
+    '                            return orig_open(cand, *args, **kwargs)',
+    '                        except Exception:',
+    '                            pass',
+    '',
+    '        return orig_open(file, *args, **kwargs)',
+    '',
+    '    builtins.open = cobo_open',
+    ''
+  ].join('\n');
+}
+
+/**
+ * Assembles the file list for Mantra execution from clientFiles, DB files,
+ * and optional active code override while resolving MainFileForRunning.
+ */
+function buildMantraProjectFiles(prj, targetFilename, code, clientFiles, options) {
+  options = options || {};
+  var cleanTarget = stripRootPrefix(targetFilename) || 'main.py';
+  var projectMainFile = cleanTarget;
+
+  if (prj && prj.fileSet) {
+    for (var k = 0; k < prj.fileSet.length; k++) {
+      if (prj.fileSet[k].filename === 'codeboard.json' && prj.fileSet[k].content) {
+        try {
+          var parsedConfig = JSON.parse(prj.fileSet[k].content);
+          if (parsedConfig && parsedConfig.MainFileForRunning) {
+            projectMainFile = stripRootPrefix(parsedConfig.MainFileForRunning) || cleanTarget;
+          }
+        } catch (e) {}
+        break;
+      }
+    }
+  }
+
+  if (cleanTarget === 'main.py' && projectMainFile && projectMainFile.length > 8 &&
+      projectMainFile.slice(-8) === '/main.py') {
+    cleanTarget = projectMainFile;
+  }
+
+  var files = [];
+  var addedFilenames = {};
+
+  // 1. Add files passed directly from client (the live editor files)
+  if (clientFiles && Array.isArray(clientFiles) && clientFiles.length > 0) {
+    clientFiles.forEach(function(f) {
+      if (!f || f.isFolder || !f.filename) return;
+      var relName = stripRootPrefix(f.filename);
+      if (!relName || relName === 'codeboard.json') return;
+      var baseName = relName.split('/').pop();
+      var fullPath = 'Root/' + relName;
+      if (f.content !== undefined && f.content !== null) {
+        files.push({ filename: fullPath, content: f.content });
+        addedFilenames[fullPath] = true;
+        if (relName === baseName) {
+          addedFilenames[baseName] = true;
+        }
+      }
+    });
+  }
+
+  // 2. Include any remaining files from database (e.g. hidden files/datasets)
+  if (prj && prj.fileSet) {
+    prj.fileSet.forEach(function(f) {
+      if (!f || f.isFolder || !f.filename) return;
+      var rawDbPath = (f.path ? f.path + '/' : '') + f.filename;
+      var relName = stripRootPrefix(rawDbPath);
+      if (!relName || relName === 'codeboard.json') return;
+      var baseName = relName.split('/').pop();
+      var fullPath = 'Root/' + relName;
+      if (addedFilenames[fullPath] || (relName === baseName && addedFilenames[baseName])) return;
+      if (f.content !== undefined && f.content !== null) {
+        files.push({ filename: fullPath, content: f.content });
+        addedFilenames[fullPath] = true;
+      }
+    });
+  }
+
+  var targetPath = 'Root/' + cleanTarget;
+  var applyCodeOverride = options.forceCodeOverride
+    ? (typeof code === 'string' && code.length > 0)
+    : (code && typeof code === 'string' && code.trim().length > 0 && !isLikelyNonPython(code));
+
+  if (applyCodeOverride) {
+    var updated = false;
+    for (var fIdx = 0; fIdx < files.length; fIdx++) {
+      if (files[fIdx].filename === targetPath) {
+        files[fIdx].content = code;
+        updated = true;
+        break;
+      }
+    }
+    if (!updated) {
+      files.push({ filename: targetPath, content: code });
+    }
+  }
+
+  return {
+    files: files,
+    cleanTarget: cleanTarget,
+    targetPath: targetPath,
+    projectMainFile: projectMainFile
+  };
+}
+
+/**
  * Executes the complete Python project in a sandboxed Mantra container,
  * capturing actual stdout and any runtime errors/tracebacks.
  */
@@ -315,79 +700,82 @@ function executeFullProgram(projectId, code, targetFilename, clientFiles) {
   }).then(function(prj) {
     if (!prj) return null;
 
-    var files = [];
-    var addedFilenames = {};
+    var bundle = buildMantraProjectFiles(prj, targetFilename, code, clientFiles, {
+      forceCodeOverride: false
+    });
+    var files = bundle.files;
+    var runnerCandidates = [bundle.projectMainFile, bundle.cleanTarget];
 
-    // Determine the main file for running from project's codeboard.json or default
-    var projectMainFile = targetFilename;
-    if (prj.fileSet) {
-      for (var k = 0; k < prj.fileSet.length; k++) {
-        if (prj.fileSet[k].filename === 'codeboard.json' && prj.fileSet[k].content) {
-          try {
-            var parsedConfig = JSON.parse(prj.fileSet[k].content);
-            if (parsedConfig && parsedConfig.MainFileForRunning) {
-              projectMainFile = parsedConfig.MainFileForRunning.replace(/^Root\//, '').replace(/^\.\/Root\//, '').replace(/^\.\//, '');
-            }
-          } catch (e) {}
-          break;
-        }
-      }
-    }
+    var aiRunnerPy = [
+      'import sys',
+      'import os',
+      'import traceback',
+      '',
+      buildPythonEnvPreamble(),
+      'def _resolve_target_path(script_dir, project_dir, candidates):',
+      '    for rel in candidates:',
+      '        if not rel:',
+      '            continue',
+      '        rel_clean = rel.replace("\\\\", "/")',
+      '        while rel_clean.startswith("./"):',
+      '            rel_clean = rel_clean[2:]',
+      '        if rel_clean.startswith("Root/"):',
+      '            rel_clean = rel_clean[5:]',
+      '        for base in (script_dir, project_dir):',
+      '            cand = os.path.abspath(os.path.join(base, rel_clean))',
+      '            if os.path.isfile(cand):',
+      '                return cand',
+      '    return os.path.abspath(os.path.join(script_dir, "main.py"))',
+      '',
+      'def main():',
+      '    script_dir = os.path.dirname(os.path.abspath(__file__))',
+      '    project_dir = os.getcwd()',
+      '    target_path = _resolve_target_path(script_dir, project_dir, ' + JSON.stringify(runnerCandidates) + ')',
+      '    target_dir = os.path.dirname(target_path)',
+      '',
+      '    for p in (target_dir, script_dir, project_dir):',
+      '        if p and p not in sys.path:',
+      '            sys.path.insert(0, p)',
+      '',
+      '    setup_cobo_environment(script_dir, project_dir, target_dir)',
+      '    sys.argv = [target_path]',
+      '',
+      '    with open(target_path, "r", encoding="utf-8", errors="replace") as f:',
+      '        source = f.read()',
+      '',
+      '    exec_globals = {"__name__": "__main__", "__file__": target_path}',
+      '    try:',
+      '        code_obj = compile(source, target_path, "exec")',
+      '        exec(code_obj, exec_globals)',
+      '    except SystemExit:',
+      '        raise',
+      '    except SyntaxError as e:',
+      '        traceback.print_exception(type(e), e, None)',
+      '        sys.exit(1)',
+      '    except BaseException as e:',
+      '        tb = e.__traceback__',
+      '        user_tb = tb.tb_next if (tb and tb.tb_next) else tb',
+      '        traceback.print_exception(type(e), e, user_tb)',
+      '        sys.exit(1)',
+      '    finally:',
+      '        sys.stdout.flush()',
+      '        sys.stderr.flush()',
+      '',
+      'if __name__ == "__main__":',
+      '    main()'
+    ].join('\n');
 
-    // 1. Add files passed directly from client (the live editor files)
-    if (clientFiles && Array.isArray(clientFiles) && clientFiles.length > 0) {
-      clientFiles.forEach(function(f) {
-        if (!f || !f.filename) return;
-        var cleanName = f.filename.replace(/^\/+/, '');
-        var baseName = cleanName.split('/').pop();
-        if (cleanName === 'codeboard.json' || baseName === 'codeboard.json') return;
-        var fullPath = cleanName.indexOf('Root/') === 0 ? cleanName : ('Root/' + cleanName);
-        if (f.content !== undefined && f.content !== null) {
-          files.push({ filename: fullPath, content: f.content });
-          addedFilenames[fullPath] = true;
-          addedFilenames[cleanName] = true;
-          addedFilenames[baseName] = true;
-        }
-      });
-    }
+    files.push({
+      filename: 'Root/cobo_ai_runner.py',
+      content: aiRunnerPy
+    });
 
-    // 2. Include any remaining files from database (e.g. hidden files/datasets)
-    if (prj.fileSet) {
-      prj.fileSet.forEach(function(f) {
-        if (!f.filename || f.filename === 'codeboard.json') return;
-        var fullPath = (f.path ? f.path + '/' : '') + f.filename;
-        fullPath = fullPath.replace(/^\/+/, '');
-        var baseName = f.filename;
-        if (addedFilenames[fullPath] || addedFilenames[baseName]) return;
-        if (fullPath.indexOf('Root/') !== 0) fullPath = 'Root/' + fullPath;
-        if (f.content) {
-          files.push({ filename: fullPath, content: f.content });
-          addedFilenames[fullPath] = true;
-          addedFilenames[baseName] = true;
-        }
-      });
-    }
-
-    // If explicit code was supplied for targetFilename, ensure it is set or updated
-    if (code && typeof code === 'string' && code.trim().length > 0 && !isLikelyNonPython(code)) {
-      var targetPath = targetFilename.indexOf('Root/') === 0 ? targetFilename : ('Root/' + targetFilename);
-      var updated = false;
-      for (var fIdx = 0; fIdx < files.length; fIdx++) {
-        if (files[fIdx].filename === targetPath || files[fIdx].filename === targetFilename) {
-          files[fIdx].content = code;
-          updated = true;
-          break;
-        }
-      }
-      if (!updated) {
-        files.push({ filename: targetPath, content: code });
-      }
-    }
-
-    // Add codeboard.json with the project's MainFileForRunning
     files.push({
       filename: 'Root/codeboard.json',
-      content: JSON.stringify({ MainFileForRunning: projectMainFile })
+      content: JSON.stringify({
+        MainFileForRunning: 'cobo_ai_runner.py',
+        TargetFileForRunning: bundle.projectMainFile
+      })
     });
 
     return mantraSrv.compile({
@@ -456,10 +844,60 @@ function sanitizeHintScaffold(reply) {
 }
 
 /**
+ * Builds targeted pedagogical prompt rules for non-fatal runtime warnings
+ * (distinguishing pandas SettingWithCopyWarning, groupby nuisance warnings, and general warnings).
+ */
+function buildWarningGuidance(warnType, code, outputText) {
+  var combinedText = (warnType || '') + '\n' + (outputText || '');
+  var isSettingWithCopy = /SettingWithCopyWarning/i.test(combinedText);
+  var isGroupbyNuisance = !isSettingWithCopy && (
+    /nuisance|dropping of nuisance columns/i.test(combinedText) ||
+    (/FutureWarning/i.test(combinedText) && /groupby/i.test(code || ''))
+  );
+
+  if (isGroupbyNuisance) {
+    return {
+      isGroupbyNuisance: true,
+      isSettingWithCopy: false,
+      systemRules: '2. PANDAS GROUPBY RULES: To eliminate the "Dropping of nuisance columns" warning on DataFrame reductions, present ONLY the two canonical solutions:\n' +
+        '   - SOLUTION 1 (Preferred): Select the numeric column on the groupby object: df_grouped["column"].mean()\n' +
+        '   - SOLUTION 2 (Alternative): Pass numeric_only=True: df_grouped.mean(numeric_only=True)\n' +
+        '   - NEVER recommend pre-slicing columns before groupby (do NOT suggest df[["col"]].groupby(...) or df[["key", "col"]].groupby(...)).\n' +
+        '   - NEVER recommend .loc for filtering non-numeric columns.\n',
+      summaryRule: '4. Provide a clear, actionable Tier-3 warning explanation: explain what the warning means, give a generic 2-3 line minimal code pattern showing how to address it, followed by 2 short bullet points presenting the two canonical solutions.',
+      howToAddressSection: '   - **How to Address**: 2 short bullet points presenting the two canonical solutions (df_grouped["count"].mean() and numeric_only=True).\n',
+      lineRule: '   - Explain why the groupby reduction triggered a nuisance-column warning and show the preferred column selection (`df_grouped["column"].mean()`) or `numeric_only=True`.'
+    };
+  }
+
+  if (isSettingWithCopy) {
+    return {
+      isGroupbyNuisance: false,
+      isSettingWithCopy: true,
+      systemRules: '2. PANDAS CHAINED ASSIGNMENT RULES (SettingWithCopyWarning):\n' +
+        '   - Explain that chained indexing such as `df[col][cond] = val` or `df[cond][col] = val` may operate on a temporary copy/slice of the DataFrame instead of modifying the original DataFrame reliably.\n' +
+        '   - Show the single-step `.loc` indexing pattern (`df.loc[row_condition, "column"] = value`) as the clean, safe way to eliminate SettingWithCopyWarning.\n',
+      summaryRule: '4. Explain what SettingWithCopyWarning means on chained indexing and show a minimal `.loc[condition, column] = value` syntax scaffold.',
+      howToAddressSection: '   - **How to Address**: Show how to replace chained indexing with `.loc[row_condition, "column"] = value` to update the DataFrame safely without triggering SettingWithCopyWarning.\n',
+      lineRule: '   - Explain that chained indexing (`df["col"][cond] = val`) triggers `SettingWithCopyWarning` because pandas may assign onto a temporary copy/slice rather than safely modifying the original DataFrame, and show the clean `.loc` fix (`df.loc[cond, "col"] = val`).'
+    };
+  }
+
+  return {
+    isGroupbyNuisance: false,
+    isSettingWithCopy: false,
+    systemRules: '2. WARNING ANALYSIS RULES: Explain what `' + (warnType || 'Warning') + '` means in this context, why the code triggered it, and how to update the expression cleanly to avoid the warning.\n',
+    summaryRule: '4. Provide a concise explanation of the warning and a minimal syntax pattern showing how to eliminate it.',
+    howToAddressSection: '   - **How to Address**: 1-2 short bullet points showing how to update the code to resolve `' + (warnType || 'Warning') + '`.\n',
+    lineRule: '   - Explain why this line triggered `' + (warnType || 'Warning') + '` and how to rewrite the line cleanly to avoid it.'
+  };
+}
+
+/**
  * Executes the generated scaffold in the Mantra sandbox against the student's project context.
  * If the scaffold fails with a KeyError or syntax error, auto-repairs it to the verified pattern.
  */
-function verifyScaffoldInSandbox(projectId, code, targetFilename, reply) {
+function verifyScaffoldInSandbox(projectId, code, targetFilename, reply, clientFiles) {
   var sanitized = sanitizeHintScaffold(reply);
 
   var codeBlockRegex = /```(?:python)?\s*([\s\S]*?)```/;
@@ -480,7 +918,7 @@ function verifyScaffoldInSandbox(projectId, code, targetFilename, reply) {
       'except Exception as e:\n' +
       '    print("<<<SCAFFOLD_FAIL>>>:" + type(e).__name__ + ":" + str(e))\n';
 
-    return executeFullProgram(projectId, testPy, targetFilename).then(function(runRes) {
+    return executeFullProgram(projectId, testPy, targetFilename, clientFiles).then(function(runRes) {
       if (!runRes || !runRes.output) return sanitized;
       var out = runRes.output;
 
@@ -543,17 +981,14 @@ exports.getHintLadder = function(projectId, userName, code, errorOutput, variabl
 
     if (isWarning) {
       var warningDetails = extractWarningDetails(actualErrorOutput);
+      var warnGuidance = buildWarningGuidance(errorType, code, actualErrorOutput);
       var warnSystemPrompt = 'You are a warm, supportive, and pedagogical computer science tutor for university Python students.\n' +
         'The student code executed successfully to completion without crashing, but emitted a library WARNING (' + errorType + ').\n' +
         'CRITICAL RULES:\n' +
-        '1. The code runs and did NOT crash. Do NOT claim the code crashed, failed, or that any statements (such as idxmin, groupby, or loc) are broken or used incorrectly.\n' +
-        '2. PANDAS GROUPBY RULES: To eliminate the "Dropping of nuisance columns" warning on DataFrame reductions, present ONLY the two canonical solutions:\n' +
-        '   - SOLUTION 1 (Preferred): Select the numeric column on the groupby object: df_grouped["column"].mean()\n' +
-        '   - SOLUTION 2 (Alternative): Pass numeric_only=True: df_grouped.mean(numeric_only=True)\n' +
-        '   - NEVER recommend pre-slicing columns before groupby (do NOT suggest df[["col"]].groupby(...) or df[["key", "col"]].groupby(...)).\n' +
-        '   - NEVER recommend .loc for filtering non-numeric columns.\n' +
+        '1. The code runs and did NOT crash. Do NOT claim the code crashed, failed, or that unrelated statements are broken.\n' +
+        warnGuidance.systemRules +
         '3. FORMAT REQUIREMENT: Break your response into several short lines or bullet points (maximum 1-2 sentences per line). NEVER write one long continuous paragraph or single long line.\n' +
-        '4. Provide a clear, actionable Tier-3 warning explanation: explain what the warning means, give a generic 2-3 line minimal code pattern showing how to address it, followed by 2 short bullet points presenting the two canonical solutions.';
+        warnGuidance.summaryRule;
 
       var warnPromptDirective = 'Analyze the student code and the runtime warning (' + errorType + ').\n' +
         'Provide an actionable Tier 3 pedagogical hint formatted across several short lines:\n' +
@@ -574,7 +1009,7 @@ exports.getHintLadder = function(projectId, userName, code, errorOutput, variabl
       ];
 
       return queryOllama(warnMessages, 0.2).then(function(reply) {
-        return verifyScaffoldInSandbox(projectId, code, targetFilename, reply);
+        return verifyScaffoldInSandbox(projectId, code, targetFilename, reply, clientFiles);
       }).then(function(verifiedReply) {
         logInteraction(projectId, userName, 'hint_ladder_warning', 3, errorType, actualErrorOutput, verifiedReply);
         return {
@@ -613,7 +1048,7 @@ exports.getHintLadder = function(projectId, userName, code, errorOutput, variabl
     ];
 
     return queryOllama(messages, 0.2).then(function(reply) {
-      return verifyScaffoldInSandbox(projectId, code, targetFilename, reply);
+      return verifyScaffoldInSandbox(projectId, code, targetFilename, reply, clientFiles);
     }).then(function(verifiedReply) {
       logInteraction(projectId, userName, 'hint_ladder', 3, errorType, actualErrorOutput, verifiedReply);
       return {
@@ -661,7 +1096,7 @@ function extractTableContext(code, sliceResult) {
 
   if (code && typeof code === 'string') {
     // Detect variables assigned from read_csv, DataFrame, groupby, etc.
-    var tableMatches = code.match(/([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*(pd\.(read_csv|DataFrame)|.*\.groupby)/g);
+    var tableMatches = code.match(/([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*((?:pd\.)?(?:read_csv|DataFrame)|.*\.groupby)/g);
     if (tableMatches) {
       for (var i = 0; i < tableMatches.length; i++) {
         var varName = tableMatches[i].split('=')[0].trim();
@@ -1362,8 +1797,191 @@ function generatePandasQuestions(code, tableInfo) {
       ],
       correctOption: 'A',
       explanation: '.isna().sum() sums the boolean Series where missing values evaluate to True.'
+    },
+    {
+      question: 'How can you preview only the first 5 rows of ' + mainTable + '?',
+      codeSnippet: mainTable,
+      category: 'Inspecting Data',
+      options: [
+        { id: 'A', text: mainTable + '.head(5)' },
+        { id: 'B', text: mainTable + '.first(5)' },
+        { id: 'C', text: mainTable + '.top(5)' },
+        { id: 'D', text: 'head(' + mainTable + ', 5)' }
+      ],
+      correctOption: 'A',
+      explanation: 'DataFrame.head(n) returns the first n rows cleanly in pandas.'
+    },
+    {
+      question: 'How can you group ' + mainTable + ' by \'' + secCol + '\' and keep \'' + secCol + '\' as a regular column instead of an index?',
+      codeSnippet: mainTable + '.groupby(\'' + secCol + '\')',
+      category: 'Grouping Data',
+      options: [
+        { id: 'A', text: mainTable + '.groupby(\'' + secCol + '\', as_index=False)' },
+        { id: 'B', text: mainTable + '.groupby(\'' + secCol + '\', keep_column=True)' },
+        { id: 'C', text: mainTable + '.groupby(\'' + secCol + '\', index=0)' },
+        { id: 'D', text: mainTable + '.groupby(\'' + secCol + '\').reset_columns()' }
+      ],
+      correctOption: 'A',
+      explanation: 'Passing as_index=False to groupby keeps grouping keys as regular DataFrame columns in pandas.'
+    },
+    {
+      question: 'How can you sort ' + mainTable + ' first by \'' + secCol + '\' and then by \'' + mainCol + '\'?',
+      codeSnippet: mainTable,
+      category: 'Sorting Data',
+      options: [
+        { id: 'A', text: mainTable + '.sort_values([\'' + secCol + '\', \'' + mainCol + '\'])' },
+        { id: 'B', text: mainTable + '.sort_values(\'' + secCol + '\', \'' + mainCol + '\')' },
+        { id: 'C', text: mainTable + '.order_by([\'' + secCol + '\', \'' + mainCol + '\'])' },
+        { id: 'D', text: mainTable + '.sort([\'' + secCol + '\', \'' + mainCol + '\'])' }
+      ],
+      correctOption: 'A',
+      explanation: 'In pandas, sort_values accepts a list of column names to sort by multiple keys in order.'
+    },
+    {
+      question: 'How can you remove duplicate rows from ' + mainTable + ' based on \'' + secCol + '\'?',
+      codeSnippet: mainTable,
+      category: 'Data Cleaning',
+      options: [
+        { id: 'A', text: mainTable + '.drop_duplicates(subset=[\'' + secCol + '\'])' },
+        { id: 'B', text: mainTable + '.unique(\'' + secCol + '\')' },
+        { id: 'C', text: mainTable + '.remove_duplicates(\'' + secCol + '\')' },
+        { id: 'D', text: mainTable + '[\'' + secCol + '\'].deduplicate()' }
+      ],
+      correctOption: 'A',
+      explanation: 'drop_duplicates(subset=[...]) keeps the first occurrence of each unique key value in pandas.'
     }
   ];
+}
+
+/**
+ * Parses full JSON or recovers complete question objects from partially truncated LLM output.
+ */
+function parseQuestionsFromAiReply(reply) {
+  if (!reply || typeof reply !== 'string') return [];
+  var clean = reply.replace(/```json/gi, '').replace(/```/g, '').trim();
+  var jsonMatch = clean.match(/\{[\s\S]*\}/);
+  var candidateJson = jsonMatch ? jsonMatch[0] : clean;
+
+  try {
+    var parsed = JSON.parse(candidateJson);
+    if (parsed && Array.isArray(parsed.questions) && parsed.questions.length > 0) {
+      return parsed.questions;
+    }
+    if (parsed && parsed.question && Array.isArray(parsed.options)) {
+      return [parsed];
+    }
+  } catch (e) {}
+
+  // Recover complete question objects if stream/output was truncated near the end
+  var recovered = [];
+  var qArrayIdx = clean.indexOf('"questions"');
+  var scanStart = (qArrayIdx !== -1) ? clean.indexOf('[', qArrayIdx) : 0;
+  if (scanStart < 0) scanStart = 0;
+
+  var depth = 0;
+  var objStart = -1;
+  var inStr = false;
+  var escaped = false;
+  for (var i = scanStart; i < clean.length; i++) {
+    var ch = clean[i];
+    if (inStr) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inStr = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inStr = true;
+    } else if (ch === '{') {
+      if (depth === 0) objStart = i;
+      depth++;
+    } else if (ch === '}') {
+      depth--;
+      if (depth === 0 && objStart !== -1) {
+        try {
+          var item = JSON.parse(clean.slice(objStart, i + 1));
+          if (item && item.question && Array.isArray(item.options)) {
+            recovered.push(item);
+          }
+        } catch (e2) {}
+        objStart = -1;
+      } else if (depth < 0) {
+        depth = 0;
+        objStart = -1;
+      }
+    }
+  }
+  return recovered;
+}
+
+/**
+ * Keeps code compact for fast prompt evaluation while preserving key context around targetLineNum.
+ */
+function focusCodeForPrompt(code, targetLineNum, maxChars) {
+  if (!code || typeof code !== 'string') return '';
+  if (code.length <= maxChars) return code;
+
+  var lines = code.split('\n');
+  var idx = Math.max(0, Math.min(lines.length - 1, (targetLineNum || lines.length) - 1));
+  var headBudget = Math.floor(maxChars * 0.4);
+  var tailStart = Math.max(0, idx - 18);
+  var headPart = lines.slice(0, Math.min(tailStart, 22)).join('\n');
+  if (headPart.length > headBudget) {
+    headPart = headPart.substring(0, headBudget);
+  }
+  var tailPart = lines.slice(tailStart, Math.min(lines.length, idx + 12)).join('\n');
+  if (headPart && tailPart) {
+    return headPart + '\n# ... (middle lines omitted for brevity) ...\n' + tailPart;
+  }
+  return (tailPart || headPart).slice(0, maxChars);
+}
+
+/**
+ * Checks whether a question text or its options reference any unfinished stub function.
+ */
+function questionMentionsStub(qObj, emptyPassFunctions) {
+  if (!emptyPassFunctions || emptyPassFunctions.length === 0 || !qObj) return false;
+  for (var s = 0; s < emptyPassFunctions.length; s++) {
+    var stubRegex = new RegExp('\\b' + emptyPassFunctions[s] + '\\b');
+    if (stubRegex.test(qObj.question) ||
+        (qObj.codeSnippet && stubRegex.test(qObj.codeSnippet)) ||
+        (qObj.options && qObj.options.some(function(o) { return stubRegex.test(o.text); }))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Executes Python slice with a soft timeout so huge datasets do not stall Test me generation.
+ */
+function executePythonSliceWithTimeout(projectId, code, targetLineNum, targetFilename, clientFiles, timeoutMs) {
+  var limit = (typeof timeoutMs === 'number' && timeoutMs > 0) ? timeoutMs : 12000;
+  return new Promise(function(resolve) {
+    var done = false;
+    var timer = setTimeout(function() {
+      if (done) return;
+      done = true;
+      console.warn('[AI Service] Slice pre-check exceeded ' + limit + 'ms; proceeding with static table/code context.');
+      resolve(null);
+    }, limit);
+
+    executePythonSlice(projectId, code, targetLineNum, targetFilename, clientFiles).then(function(res) {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve(res);
+    }).catch(function() {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve(null);
+    });
+  });
 }
 
 /**
@@ -1373,7 +1991,7 @@ function generatePandasQuestions(code, tableInfo) {
  *  1. Deduplication across batches (no question asked twice).
  *  2. Verified correct answer present in the options and marked properly.
  */
-exports.getPredictOutputQuestion = function(projectId, userName, code, selection, previousQuestions, lineNumber, targetFilename) {
+exports.getPredictOutputQuestion = function(projectId, userName, code, selection, previousQuestions, lineNumber, targetFilename, clientFiles) {
   if (Array.isArray(selection) && (!previousQuestions || previousQuestions.length === 0)) {
     previousQuestions = selection;
     selection = '';
@@ -1457,66 +2075,35 @@ exports.getPredictOutputQuestion = function(projectId, userName, code, selection
       }
     }
 
-    var targetCode = (selection && typeof selection === 'string' && selection.trim().length > 3) 
-      ? selection.trim() 
+    var targetCode = (selection && typeof selection === 'string' && selection.trim().length > 3)
+      ? selection.trim()
       : (codeLines[targetLineNum - 1] || code || '');
 
-    // 1. RUN EXECUTION SLICE IN MANTRA FOR GROUND TRUTH RUNTIME DATA
-    return executePythonSlice(projectId, code, targetLineNum, targetFilename).then(function(sliceResult) {
+    // 1. RUN EXECUTION SLICE IN MANTRA (SOFT-CAPPED SO LARGE CSVs NEVER HANG TEST ME)
+    return executePythonSliceWithTimeout(projectId, code, targetLineNum, targetFilename, clientFiles, 12000).then(function(sliceResult) {
       var tableInfo = extractTableContext(code, sliceResult);
       var isPandas = (tableInfo.tables.length > 0) || (code && /(?:import\s+pandas|from\s+pandas|pd\.)/.test(code)) ||
                      (sliceResult && sliceResult.eval_result && (sliceResult.eval_result.type === 'DataFrame' || sliceResult.eval_result.type === 'Series' || sliceResult.eval_result.type === 'DataFrameGroupBy'));
 
+      var stubRuleBlock = emptyPassFunctions.length > 0
+        ? ('- EXERCISE STUB RESTRICTION: Functions with only "pass" are unfinished stubs: ' + emptyPassFunctions.join(', ') +
+           '. NEVER ask about their behavior, return values, or implementation.\n')
+        : '';
+
       var systemPrompt = '';
       if (isPandas) {
-        var mainTable = tableInfo.tables[0] || (tableInfo.tables.length ? tableInfo.tables[0] : 'df');
+        var mainTable = tableInfo.tables[0] || 'df';
         var mainCol = tableInfo.columns[0] || 'column_name';
-        var secCol = tableInfo.columns[1] || 'value';
 
-        systemPrompt = 'You are an educational assessment assistant for Python & Pandas data analysis in Codeboard.\n' +
-          'Generate a batch of 5 to 6 diverse multiple-choice questions for the "Test me" feature strictly about the student\'s code or practical extensions to it.\n\n' +
-          'CRITICAL RULES & SCOPE RESTRICTIONS:\n' +
-          '1. ONLY ABOUT THE STUDENT\'S CODE OR PRACTICAL EXTENSIONS:\n' +
-          '   - Every question MUST directly reference the student\'s actual variables, tables (' + (tableInfo.tables.join(', ') || mainTable) + '), columns (' + (tableInfo.columns.join(', ') || mainCol) + '), or functions.\n' +
-          '   - The 5-6 questions MUST cover diverse practical categories (Filtering, Adding Columns, Adding Rows, Sorting, Selecting Columns, Aggregations).\n' +
-          '   - CRITICAL DEDUPLICATION: NEVER repeat or rephrase any question listed in --- PREVIOUS QUESTIONS ---.\n' +
-          '   - Do NOT ask students to do mental math calculations.\n\n';
-
-        if (emptyPassFunctions.length > 0) {
-          systemPrompt += '2. EXERCISE STUB RESTRICTION (CRITICAL):\n' +
-            '   - The following function(s) contain only "pass" and are UNFINISHED exercise stubs for the student to complete: ' + emptyPassFunctions.join(', ') + '.\n' +
-            '   - Do NOT ask questions about what these functions return, how they work, or their internal content.\n' +
-            '   - Do NOT reveal or give away the solution or implementation of these functions.\n' +
-            '   - Do NOT suggest or ask how to implement these functions.\n' +
-            '   - ONLY ask about existing tables (' + (tableInfo.tables.join(', ') || mainTable) + '), columns, filtering, sorting, adding columns/rows, or completed logic.\n\n' +
-            '3. OPTIONS (4 options A, B, C, D per question):\n';
-        } else {
-          systemPrompt += '2. OPTIONS (4 options A, B, C, D per question):\n';
-        }
-
-        systemPrompt += '   - Provide 4 realistic Python/pandas syntax choices.\n' +
-          '   - Exactly ONE option must be correct.\n' +
-          '   - Distractors should represent plausible syntax alternatives or common student mistakes.\n\n' +
-          (emptyPassFunctions.length > 0 ? '4. EXPLANATION:\n' : '3. EXPLANATION:\n') +
-          '   - 2-3 short lines explaining why the correct option works in Python and why common alternatives fail.\n\n' +
-          'Output STRICTLY valid JSON with no markdown wrapping, matching this exact schema:\n' +
-          '{\n' +
-          '  "questions": [\n' +
-          '    {\n' +
-          '      "question": "How can you filter ' + mainTable + ' to only include rows where ' + mainCol + ' is greater than 100?",\n' +
-          '      "codeSnippet": "' + mainTable + '",\n' +
-          '      "category": "Filtering Data",\n' +
-          '      "options": [\n' +
-          '        {"id": "A", "text": "' + mainTable + '[' + mainTable + '[\'' + mainCol + '\'] > 100]"},\n' +
-          '        {"id": "B", "text": "' + mainTable + '.filter(\'' + mainCol + '\' > 100)"},\n' +
-          '        {"id": "C", "text": "' + mainTable + '.where(\'' + mainCol + '\' > 100)"},\n' +
-          '        {"id": "D", "text": "' + mainTable + '.select(' + mainTable + '[\'' + mainCol + '\'] > 100)"}\n' +
-          '      ],\n' +
-          '      "correctOption": "A",\n' +
-          '      "explanation": "Boolean indexing df[condition] is standard in pandas.\\nfilter() or where() do not select row slices conditionally."\n' +
-          '    }\n' +
-          '  ]\n' +
-          '}';
+        systemPrompt = 'You are a Python & Pandas educational assessment assistant in Codeboard.\n' +
+          'Generate 3 concise, diverse multiple-choice questions for "Test me" strictly using the student\'s variables, tables (' + (tableInfo.tables.join(', ') || mainTable) + '), and columns (' + (tableInfo.columns.join(', ') || mainCol) + ').\n' +
+          'RULES:\n' +
+          '- Cover distinct categories (Filtering, Sorting, Adding Columns, Grouping/Aggregating, Selecting Columns).\n' +
+          '- NEVER repeat or rephrase items in PREVIOUS QUESTIONS; avoid mental arithmetic.\n' +
+          stubRuleBlock +
+          '- Provide 4 choices (A, B, C, D) with exactly ONE correctOption and a brief 1-sentence explanation.\n' +
+          'Output STRICTLY compact single-line valid JSON (no indentation/markdown):\n' +
+          '{"questions":[{"question":"How can you filter ' + mainTable + ' where ' + mainCol + ' > 100?","codeSnippet":"' + mainTable + '","category":"Filtering Data","options":[{"id":"A","text":"' + mainTable + '[' + mainTable + '[\'' + mainCol + '\'] > 100]"},{"id":"B","text":"' + mainTable + '.filter(\'' + mainCol + '\' > 100)"},{"id":"C","text":"' + mainTable + '.where(\'' + mainCol + '\' > 100)"},{"id":"D","text":"' + mainTable + '.select(' + mainTable + '[\'' + mainCol + '\'] > 100)"}],"correctOption":"A","explanation":"Boolean indexing df[condition] selects matching rows in pandas."}]}';
       } else {
         var fnMatches = (code || '').match(/def\s+([a-zA-Z_]\w*)/g);
         var fnNames = fnMatches ? fnMatches.map(function(m) { return m.replace(/^def\s+/, '').trim(); }) : [];
@@ -1527,201 +2114,121 @@ exports.getPredictOutputQuestion = function(projectId, userName, code, selection
         var varNames = varMatches ? varMatches.map(function(m) { return m.replace(/\s*=$/, '').trim(); }).filter(function(v) { return ['def', 'if', 'for', 'while', 'import', 'from', 'class'].indexOf(v) === -1; }) : [];
         var mainVar = varNames[0] || 'data';
 
-        systemPrompt = 'You are an educational assessment assistant for Python programming in Codeboard.\n' +
-          'Generate a batch of 5 to 6 diverse multiple-choice questions for the "Test me" feature strictly based on the student\'s Python code.\n\n' +
-          'CRITICAL RULES & SCOPE RESTRICTIONS:\n' +
-          '1. ONLY ABOUT THE STUDENT\'S ACTUAL CODE AND FUNCTIONS:\n' +
-          '   - Every question MUST directly reference the student\'s actual ' + (activeFnNames.length > 0 ? ('functions (' + activeFnNames.join(', ') + '), ') : '') + 'variables (' + (varNames.join(', ') || mainVar) + '), loops, conditions, or logic.\n' +
-          '   - NEVER mention DataFrame, pandas, table rows/columns, or fictitious variables not present in this code.\n' +
-          '   - The 5-6 questions MUST cover diverse practical Python categories (Return Values, Control Flow, Loop Iteration, Function Modification, Edge Cases, Data Structures).\n' +
-          '   - CRITICAL DEDUPLICATION: NEVER repeat or rephrase any question listed in --- PREVIOUS QUESTIONS ---.\n' +
-          '   - Do NOT ask students to do mental math calculations.\n\n';
-
-        if (emptyPassFunctions.length > 0) {
-          systemPrompt += '2. EXERCISE STUB RESTRICTION (CRITICAL):\n' +
-            '   - The following function(s) contain only "pass" and are UNFINISHED exercise stubs for the student to complete: ' + emptyPassFunctions.join(', ') + '.\n' +
-            '   - Do NOT ask what these functions do, what they return, how they work, or their internal implementation.\n' +
-            '   - Do NOT reveal or give away the solution or implementation of these functions.\n' +
-            '   - Do NOT ask questions assuming how these functions should be implemented.\n' +
-            '   - ONLY ask about completed functions, active variables (' + (varNames.join(', ') || mainVar) + '), loops, or general Python constructs.\n\n' +
-            '3. OPTIONS (4 options A, B, C, D per question):\n';
-        } else {
-          systemPrompt += '2. OPTIONS (4 options A, B, C, D per question):\n';
-        }
-
-        systemPrompt += '   - Provide 4 realistic Python syntax choices.\n' +
-          '   - Exactly ONE option must be correct.\n' +
-          '   - Distractors should represent plausible syntax alternatives or common student mistakes.\n\n' +
-          (emptyPassFunctions.length > 0 ? '4. EXPLANATION:\n' : '3. EXPLANATION:\n') +
-          '   - 2-3 short lines explaining why the correct option works in Python and why common alternatives fail.\n\n' +
-          'Output STRICTLY valid JSON with no markdown wrapping, matching this exact schema:\n' +
-          '{\n' +
-          '  "questions": [\n' +
-          '    {\n' +
-          '      "question": "How can you modify ' + mainFn + ' to return the index of the element when found instead of True?",\n' +
-          '      "codeSnippet": "' + mainFn + '",\n' +
-          '      "category": "Function Modification",\n' +
-          '      "options": [\n' +
-          '        {"id": "A", "text": "Use enumerate() in the loop to get both index and element, then return index"},\n' +
-          '        {"id": "B", "text": "Return True + 1"},\n' +
-          '        {"id": "C", "text": "Call len() on the collection and return it"},\n' +
-          '        {"id": "D", "text": "Replace the loop with while True"}\n' +
-          '      ],\n' +
-          '      "correctOption": "A",\n' +
-          '      "explanation": "enumerate() produces (index, item) pairs during iteration, allowing immediate return of the index upon match."\n' +
-          '    }\n' +
-          '  ]\n' +
-          '}';
+        systemPrompt = 'You are a Python educational assessment assistant in Codeboard.\n' +
+          'Generate 3 concise, diverse multiple-choice questions strictly based on the student\'s Python ' +
+          (activeFnNames.length > 0 ? ('functions (' + activeFnNames.join(', ') + ') and ') : '') + 'variables (' + (varNames.join(', ') || mainVar) + ').\n' +
+          'RULES:\n' +
+          '- NEVER mention DataFrame, pandas, or variables absent from this code.\n' +
+          '- Cover distinct Python categories (Return Values, Control Flow, Loops, Edge Cases, Modifications).\n' +
+          '- NEVER repeat or rephrase items in PREVIOUS QUESTIONS; avoid mental arithmetic.\n' +
+          stubRuleBlock +
+          '- Provide 4 choices (A, B, C, D) with exactly ONE correctOption and a brief 1-sentence explanation.\n' +
+          'Output STRICTLY compact single-line valid JSON (no indentation/markdown):\n' +
+          '{"questions":[{"question":"How can you modify ' + mainFn + ' to return the index when found?","codeSnippet":"' + mainFn + '","category":"Function Modification","options":[{"id":"A","text":"Use enumerate() in the loop and return the index"},{"id":"B","text":"Return True + 1"},{"id":"C","text":"Return len(collection)"},{"id":"D","text":"Replace the loop with while True"}],"correctOption":"A","explanation":"enumerate() yields (index, item) pairs so you can return the matching index."}]}';
       }
 
-      var userPrompt = '--- STUDENT CODE ---\n```python\n' + (code || '') + '\n```\n\n';
+      var focusedCode = focusCodeForPrompt(code, targetLineNum, 1300);
+      var userPrompt = '--- STUDENT CODE ---\n```python\n' + focusedCode + '\n```\n\n';
 
       if (emptyPassFunctions.length > 0) {
-        userPrompt += '--- UNFINISHED EXERCISE STUBS (DO NOT ASK ABOUT THESE OR REVEAL SOLUTIONS) ---\n' +
-          'The following function(s) contain only "pass" and are exercises for the student: ' + emptyPassFunctions.join(', ') + '.\n' +
-          'DO NOT ask what they return, how they are implemented, or provide their solutions.\n\n';
+        userPrompt += '--- UNFINISHED STUBS (DO NOT ASK ABOUT) ---\n' + emptyPassFunctions.join(', ') + '\n\n';
       }
 
       if (isPandas && tableInfo.tables.length > 0) {
-        userPrompt += '--- DETECTED TABLES & VARIABLES ---\n' +
-          '- Tables/DataFrames: ' + tableInfo.tables.join(', ') + '\n' +
+        userPrompt += '--- DETECTED TABLES & COLUMNS ---\n' +
+          '- Tables: ' + tableInfo.tables.join(', ') + '\n' +
           (tableInfo.columns.length ? ('- Columns: ' + tableInfo.columns.join(', ') + '\n') : '') + '\n';
       }
 
       if (sliceResult && sliceResult.eval_result && sliceResult.eval_result.preview) {
-        userPrompt += '--- RUNTIME EVALUATION DATA ---\n' +
+        userPrompt += '--- RUNTIME PREVIEW ---\n' +
           '- Evaluated Object: ' + sliceResult.eval_result.type + ' (' + sliceResult.eval_result.summary + ')\n' +
-          '- Data Preview:\n' + sliceResult.eval_result.preview + '\n\n';
+          sliceResult.eval_result.preview.substring(0, 260) + '\n\n';
       }
 
       if (selection && typeof selection === 'string' && selection.trim().length > 3) {
-        userPrompt += 'Note: The student highlighted this line in the editor: "' + selection.trim() + '". Include a question specifically extending or analyzing this line.\n\n';
+        userPrompt += 'Selected line: "' + selection.trim() + '".\n\n';
       }
 
       if (allPreviousQuestions.length > 0) {
-        userPrompt += '--- PREVIOUS QUESTIONS (DO NOT REPEAT ANY OF THESE) ---\n- ' + allPreviousQuestions.slice(-30).join('\n- ') + '\n\n';
+        userPrompt += '--- PREVIOUS QUESTIONS (DO NOT REPEAT ANY SIMILAR QUESTION) ---\n- ' + allPreviousQuestions.slice(-15).join('\n- ') + '\n' +
+          'Ask about different tables, columns, or operations (e.g. grouping, merging, adding columns, aggregation, missing values) not yet tested.\n\n';
       }
 
-      userPrompt += 'Generate 5 to 6 diverse multiple-choice questions matching the categories. Ensure completely fresh questions not in previous questions.';
+      userPrompt += 'Generate 3 short, distinct multiple-choice questions as compact single-line JSON (no indentation). Keep fields brief.';
 
       var messages = [
         { role: 'system', content: systemPrompt },
         { role: 'user', content: userPrompt }
       ];
 
-      return queryOllama(messages, 0.4).then(function(reply) {
-        var clean = reply.replace(/```json/gi, '').replace(/```/g, '').trim();
-        var jsonMatch = clean.match(/\{[\s\S]*\}/);
-        if (jsonMatch) clean = jsonMatch[0];
+      var dynamicPool = isPandas ? generatePandasQuestions(code, tableInfo) : generateGeneralPythonQuestions(code, targetFilename, emptyPassFunctions);
 
-        var parsed;
-        try {
-          parsed = JSON.parse(clean);
-        } catch (e) {
-          parsed = null;
-        }
+      return queryOllama(messages, 0.4, 1, null, {
+        maxTokens: 520,
+        timeoutMs: 75000,
+        idleTimeoutMs: 35000,
+        retryOnTimeout: false
+      }).catch(function(aiErr) {
+        console.warn('[AI Service] Ollama predictOutput failed (' + (aiErr && aiErr.message) + '), checking dynamic fallback pool...');
+        return { _aiError: aiErr };
+      }).then(function(reply) {
+        var aiErr = (reply && reply._aiError) ? reply._aiError : null;
+        var rawList = (!aiErr && typeof reply === 'string') ? parseQuestionsFromAiReply(reply) : [];
 
-        var rawList = [];
-        if (parsed && Array.isArray(parsed.questions) && parsed.questions.length > 0) {
-          rawList = parsed.questions;
-        } else if (parsed && parsed.question && Array.isArray(parsed.options)) {
-          rawList = [parsed];
-        }
-
-        // 1. Sanitize, validate options, ensure correct answer, and filter duplicates against previous questions
+        // 1. Sanitize, validate options, ensure correct answer, and filter duplicates against previous and current-batch questions
         var acceptedQuestions = [];
+        var acceptedTexts = [];
         var seenNormInBatch = {};
 
         for (var i = 0; i < rawList.length; i++) {
           var sanitized = sanitizeQuestionOptionsAndAnswer(rawList[i]);
           if (!sanitized) continue;
 
-          // Guard against asking about or revealing empty pass stub functions
-          if (emptyPassFunctions.length > 0) {
-            var mentionsStub = false;
-            for (var s = 0; s < emptyPassFunctions.length; s++) {
-              var stubName = emptyPassFunctions[s];
-              var stubRegex = new RegExp('\\b' + stubName + '\\b');
-              if (stubRegex.test(sanitized.question) ||
-                  (sanitized.codeSnippet && stubRegex.test(sanitized.codeSnippet)) ||
-                  (sanitized.options && sanitized.options.some(function(o) { return stubRegex.test(o.text); }))) {
-                mentionsStub = true;
-                break;
-              }
-            }
-            if (mentionsStub) {
-              console.log('[AI Service] Discarding question mentioning exercise stub function: ' + sanitized.question);
-              continue;
-            }
+          if (questionMentionsStub(sanitized, emptyPassFunctions)) {
+            console.log('[AI Service] Discarding question mentioning exercise stub function: ' + sanitized.question);
+            continue;
           }
 
           var norm = normalizeQuestionText(sanitized.question);
           if (!norm || seenNormInBatch[norm]) continue;
-
-          // Check if duplicate of ANY question in previous batches
-          if (isQuestionInList(sanitized.question, allPreviousQuestions)) {
-            continue;
-          }
+          if (isQuestionInList(sanitized.question, acceptedTexts)) continue;
+          if (isQuestionInList(sanitized.question, allPreviousQuestions)) continue;
 
           seenNormInBatch[norm] = true;
+          acceptedTexts.push(sanitized.question);
           acceptedQuestions.push(sanitized);
         }
 
-        // 2. If fewer than 6 questions, fill from dynamic question pool with guaranteed non-duplicates
-        var dynamicPool = isPandas ? generatePandasQuestions(code, tableInfo) : generateGeneralPythonQuestions(code, targetFilename, emptyPassFunctions);
-
+        // 2. Fill remaining slots (up to 6 questions) from dynamic question pool with guaranteed non-duplicates
         for (var k = 0; k < dynamicPool.length && acceptedQuestions.length < 6; k++) {
           var candidate = sanitizeQuestionOptionsAndAnswer(dynamicPool[k]);
           if (!candidate) continue;
-
-          // Guard dynamic pool candidates as well
-          if (emptyPassFunctions.length > 0) {
-            var candMentionsStub = false;
-            for (var cs = 0; cs < emptyPassFunctions.length; cs++) {
-              var cStubRegex = new RegExp('\\b' + emptyPassFunctions[cs] + '\\b');
-              if (cStubRegex.test(candidate.question) ||
-                  (candidate.codeSnippet && cStubRegex.test(candidate.codeSnippet)) ||
-                  (candidate.options && candidate.options.some(function(o) { return cStubRegex.test(o.text); }))) {
-                candMentionsStub = true;
-                break;
-              }
-            }
-            if (candMentionsStub) continue;
-          }
+          if (questionMentionsStub(candidate, emptyPassFunctions)) continue;
 
           var cNorm = normalizeQuestionText(candidate.question);
           if (seenNormInBatch[cNorm]) continue;
-
-          // Must not duplicate any previous question
+          if (isQuestionInList(candidate.question, acceptedTexts)) continue;
           if (isQuestionInList(candidate.question, allPreviousQuestions)) continue;
 
           seenNormInBatch[cNorm] = true;
+          acceptedTexts.push(candidate.question);
           acceptedQuestions.push(candidate);
         }
 
-        // 3. Fallback safeguard: ensure at least one valid question with guaranteed correct answer
+        // 3. Fallback safeguard: ensure at least one valid question if pool was exhausted
         if (acceptedQuestions.length === 0) {
           for (var dp = 0; dp < dynamicPool.length; dp++) {
             var fallbackCand = sanitizeQuestionOptionsAndAnswer(dynamicPool[dp]);
-            if (fallbackCand) {
-              var fallbackHasStub = false;
-              if (emptyPassFunctions.length > 0) {
-                for (var fs = 0; fs < emptyPassFunctions.length; fs++) {
-                  var fStubRegex = new RegExp('\\b' + emptyPassFunctions[fs] + '\\b');
-                  if (fStubRegex.test(fallbackCand.question) ||
-                      (fallbackCand.codeSnippet && fStubRegex.test(fallbackCand.codeSnippet)) ||
-                      (fallbackCand.options && fallbackCand.options.some(function(o) { return fStubRegex.test(o.text); }))) {
-                    fallbackHasStub = true;
-                    break;
-                  }
-                }
-              }
-              if (!fallbackHasStub) {
-                acceptedQuestions.push(fallbackCand);
-                break;
-              }
+            if (fallbackCand && !questionMentionsStub(fallbackCand, emptyPassFunctions)) {
+              acceptedQuestions.push(fallbackCand);
+              break;
             }
           }
+        }
+
+        if (acceptedQuestions.length === 0) {
+          throw (aiErr || new Error('Failed to generate questions'));
         }
 
         // Log all generated questions so future batches persist them across reloads
@@ -1730,7 +2237,7 @@ exports.getPredictOutputQuestion = function(projectId, userName, code, selection
         });
 
         var firstQ = acceptedQuestions[0];
-        var resultObj = {
+        return {
           question: firstQ.question,
           codeSnippet: firstQ.codeSnippet,
           category: firstQ.category || 'General',
@@ -1739,8 +2246,6 @@ exports.getPredictOutputQuestion = function(projectId, userName, code, selection
           explanation: firstQ.explanation,
           questions: acceptedQuestions
         };
-
-        return resultObj;
       });
     });
   });
@@ -1908,119 +2413,150 @@ function executePythonSlice(projectId, code, lineNumber, targetFilename, clientF
 
     if (!code) return null;
 
-    var files = [];
-    var addedFilenames = {};
-
-    // 1. Add files passed directly from client (the live editor files)
-    if (clientFiles && Array.isArray(clientFiles) && clientFiles.length > 0) {
-      clientFiles.forEach(function(f) {
-        if (!f || !f.filename) return;
-        var cleanName = f.filename.replace(/^\/+/, '');
-        var baseName = cleanName.split('/').pop();
-        if (cleanName === targetFilename || baseName === targetFilename || baseName === 'codeboard.json') return;
-        var fullPath = cleanName.indexOf('Root/') === 0 ? cleanName : ('Root/' + cleanName);
-        if (f.content !== undefined && f.content !== null) {
-          files.push({ filename: fullPath, content: f.content });
-          addedFilenames[fullPath] = true;
-          addedFilenames[cleanName] = true;
-          addedFilenames[baseName] = true;
-        }
-      });
-    }
-
-    // 2. Include any remaining files from database (e.g. hidden files/datasets)
-    if (prj.fileSet) {
-      prj.fileSet.forEach(function(f) {
-        if (!f.filename || f.filename === targetFilename || f.filename === 'codeboard.json') return;
-        var fullPath = (f.path ? f.path + '/' : '') + f.filename;
-        fullPath = fullPath.replace(/^\/+/, '');
-        var baseName = f.filename;
-        if (addedFilenames[fullPath] || addedFilenames[baseName]) return;
-        if (fullPath.indexOf('Root/') !== 0) fullPath = 'Root/' + fullPath;
-        if (f.content) {
-          files.push({ filename: fullPath, content: f.content });
-          addedFilenames[fullPath] = true;
-        }
-      });
-    }
+    var bundle = buildMantraProjectFiles(prj, targetFilename, code, clientFiles, {
+      forceCodeOverride: true
+    });
+    var files = bundle.files;
+    var cleanTarget = bundle.cleanTarget;
+    var targetPath = bundle.targetPath;
 
     files.push({
       filename: 'Root/codeboard.json',
       content: JSON.stringify({ MainFileForRunning: 'cobo_slice_runner.py' })
     });
 
-    files.push({
-      filename: 'Root/' + targetFilename,
-      content: code
-    });
-
-    var runnerPy =
-      'import sys, json\n' +
-      'def inspect_obj(val):\n' +
-      '    tname = type(val).__name__\n' +
-      '    if tname == "DataFrame" and hasattr(val, "shape"):\n' +
-      '        return {\n' +
-      '            "type": "DataFrame",\n' +
-      '            "shape": list(val.shape),\n' +
-      '            "columns": [str(c) for c in val.columns],\n' +
-      '            "summary": f"DataFrame ({val.shape[0]} rows × {val.shape[1]} cols)",\n' +
-      '            "preview": val.head(5).to_string()\n' +
-      '        }\n' +
-      '    if tname == "Series":\n' +
-      '        return {\n' +
-      '            "type": "Series",\n' +
-      '            "shape": [len(val)],\n' +
-      '            "dtype": str(val.dtype),\n' +
-      '            "summary": f"Series ({len(val)} items, dtype: {val.dtype})",\n' +
-      '            "preview": val.head(5).to_string()\n' +
-      '        }\n' +
-      '    if tname == "DataFrameGroupBy":\n' +
-      '        return {\n' +
-      '            "type": "DataFrameGroupBy",\n' +
-      '            "summary": "DataFrameGroupBy object (grouped data ready for aggregation operations such as .mean(), .sum(), etc.)"\n' +
-      '        }\n' +
-      '    if tname in ("list", "dict", "set", "tuple"):\n' +
-      '        return {\n' +
-      '            "type": tname,\n' +
-      '            "length": len(val),\n' +
-      '            "summary": f"{tname} with {len(val)} items: " + repr(val)[:150]\n' +
-      '        }\n' +
-      '    return {\n' +
-      '        "type": tname,\n' +
-      '        "summary": repr(val)[:200]\n' +
-      '    }\n' +
-      '\n' +
-      'target_line_idx = ' + lineNumber + '\n' +
-      'with open("Root/' + targetFilename + '") as f:\n' +
-      '    lines = f.readlines()\n' +
-      'prefix = "".join(lines[:max(0, target_line_idx - 1)])\n' +
-      'last_line = lines[target_line_idx - 1].strip() if target_line_idx <= len(lines) else ""\n' +
-      'g = {"__name__": "__main__"}\n' +
-      'res = {}\n' +
-      'try:\n' +
-      '    if prefix.strip():\n' +
-      '        exec(prefix, g)\n' +
-      '    try:\n' +
-      '        eval_val = eval(last_line, g)\n' +
-      '        res["eval_result"] = inspect_obj(eval_val)\n' +
-      '    except SyntaxError:\n' +
-      '        exec(last_line, g)\n' +
-      '        eq_idx = last_line.find("=")\n' +
-      '        if eq_idx != -1 and not last_line.startswith("=="):\n' +
-      '            var_name = last_line[:eq_idx].strip()\n' +
-      '            if var_name in g:\n' +
-      '                res["eval_result"] = inspect_obj(g[var_name])\n' +
-      '                res["assigned_var"] = var_name\n' +
-      '            else:\n' +
-      '                res["eval_result"] = {"type": "statement", "summary": "Statement executed successfully"}\n' +
-      '        else:\n' +
-      '            res["eval_result"] = {"type": "statement", "summary": "Statement executed successfully"}\n' +
-      'except Exception as e:\n' +
-      '    res["eval_error"] = f"{type(e).__name__}: {str(e)}"\n' +
-      '\n' +
-      'print("<<<COBO_SLICE_RESULT>>>")\n' +
-      'print(json.dumps(res))\n' +
-      'print("<<<END_COBO_SLICE_RESULT>>>")\n';
+    var runnerPy = [
+      'import sys',
+      'import os',
+      'import json',
+      'import warnings',
+      'import ast',
+      'import io',
+      '',
+      buildPythonEnvPreamble(),
+      'def _extract_target_var(stmt_src):',
+      '    try:',
+      '        tree = ast.parse(stmt_src)',
+      '        if len(tree.body) == 1 and isinstance(tree.body[0], (ast.Assign, ast.AugAssign, ast.AnnAssign)):',
+      '            node = tree.body[0]',
+      '            target = node.targets[0] if isinstance(node, ast.Assign) else node.target',
+      '            while isinstance(target, (ast.Attribute, ast.Subscript)):',
+      '                target = target.value',
+      '            if isinstance(target, ast.Name):',
+      '                return target.id',
+      '    except Exception:',
+      '        pass',
+      '    return None',
+      '',
+      'def inspect_obj(val):',
+      '    tname = type(val).__name__',
+      '    if tname == "DataFrame" and hasattr(val, "shape"):',
+      '        return {',
+      '            "type": "DataFrame",',
+      '            "shape": list(val.shape),',
+      '            "columns": [str(c) for c in val.columns],',
+      '            "summary": f"DataFrame ({val.shape[0]} rows × {val.shape[1]} cols)",',
+      '            "preview": val.head(5).to_string()',
+      '        }',
+      '    if tname == "Series":',
+      '        return {',
+      '            "type": "Series",',
+      '            "shape": [len(val)],',
+      '            "dtype": str(val.dtype),',
+      '            "summary": f"Series ({len(val)} items, dtype: {val.dtype})",',
+      '            "preview": val.head(5).to_string()',
+      '        }',
+      '    if tname == "DataFrameGroupBy":',
+      '        return {',
+      '            "type": "DataFrameGroupBy",',
+      '            "summary": "DataFrameGroupBy object (grouped data ready for aggregation operations such as .mean(), .sum(), etc.)"',
+      '        }',
+      '    if tname in ("list", "dict", "set", "tuple"):',
+      '        return {',
+      '            "type": tname,',
+      '            "length": len(val),',
+      '            "summary": f"{tname} with {len(val)} items: " + repr(val)[:150]',
+      '        }',
+      '    return {',
+      '        "type": tname,',
+      '        "summary": repr(val)[:200]',
+      '    }',
+      '',
+      'script_dir = os.path.dirname(os.path.abspath(__file__))',
+      'project_dir = os.getcwd()',
+      'target_rel = ' + JSON.stringify(cleanTarget),
+      'target_abs_path = os.path.abspath(os.path.join(script_dir, target_rel))',
+      'if not os.path.isfile(target_abs_path):',
+      '    cand_path = os.path.abspath(os.path.join(project_dir, ' + JSON.stringify(targetPath) + '))',
+      '    if os.path.isfile(cand_path):',
+      '        target_abs_path = cand_path',
+      'target_dir = os.path.dirname(target_abs_path)',
+      '',
+      'for p in (target_dir, script_dir, project_dir):',
+      '    if p and p not in sys.path:',
+      '        sys.path.insert(0, p)',
+      '',
+      'setup_cobo_environment(script_dir, project_dir, target_dir)',
+      '',
+      'target_line_idx = ' + lineNumber,
+      'with open(target_abs_path, "r", encoding="utf-8", errors="replace") as f:',
+      '    lines = f.readlines()',
+      'prefix = "".join(lines[:max(0, target_line_idx - 1)])',
+      'last_line = lines[target_line_idx - 1].strip() if target_line_idx <= len(lines) else ""',
+      'g = {"__name__": "__main__", "__file__": target_abs_path}',
+      'res = {}',
+      'prefix_warnings = []',
+      'line_warnings = []',
+      'line_stderr_text = ""',
+      'try:',
+      '    if prefix.strip():',
+      '        with warnings.catch_warnings(record=True) as w_pref:',
+      '            warnings.simplefilter("default")',
+      '            exec(compile(prefix, target_abs_path, "exec"), g)',
+      '            for w_item in w_pref:',
+      '                w_msg = f"{w_item.category.__name__}: {str(w_item.message).strip()}"',
+      '                if w_msg not in prefix_warnings:',
+      '                    prefix_warnings.append(w_msg)',
+      '    old_stderr = sys.stderr',
+      '    line_err_buf = io.StringIO()',
+      '    with warnings.catch_warnings(record=True) as w_line:',
+      '        warnings.simplefilter("always")',
+      '        sys.stderr = line_err_buf',
+      '        try:',
+      '            try:',
+      '                eval_val = eval(last_line, g)',
+      '                res["eval_result"] = inspect_obj(eval_val)',
+      '            except SyntaxError:',
+      '                exec(compile(last_line, target_abs_path, "exec"), g)',
+      '                var_name = _extract_target_var(last_line)',
+      '                if var_name and var_name in g:',
+      '                    res["eval_result"] = inspect_obj(g[var_name])',
+      '                    res["assigned_var"] = var_name',
+      '                else:',
+      '                    res["eval_result"] = {"type": "statement", "summary": "Statement executed successfully"}',
+      '        finally:',
+      '            sys.stderr = old_stderr',
+      '            line_stderr_text = line_err_buf.getvalue().strip()',
+      '            for w_item in w_line:',
+      '                w_msg = f"{w_item.category.__name__}: {str(w_item.message).strip()}"',
+      '                if w_msg not in line_warnings:',
+      '                    line_warnings.append(w_msg)',
+      'except Exception as e:',
+      '    res["eval_error"] = f"{type(e).__name__}: {str(e)}"',
+      '',
+      'if line_warnings:',
+      '    res["warnings"] = line_warnings',
+      'if prefix_warnings:',
+      '    res["prefix_warnings"] = prefix_warnings',
+      'if line_stderr_text:',
+      '    res["line_stderr"] = line_stderr_text',
+      '',
+      'sys.stdout.flush()',
+      'sys.stderr.flush()',
+      'print("<<<COBO_SLICE_RESULT>>>")',
+      'print(json.dumps(res))',
+      'print("<<<END_COBO_SLICE_RESULT>>>")'
+    ].join('\n');
 
     files.push({
       filename: 'Root/cobo_slice_runner.py',
@@ -2094,6 +2630,26 @@ exports.runAndExplain = function(projectId, userName, code, output, variables, s
     if (isSelection && selection && selection.trim().length > 0) {
       // Run the code slice up to and including lineNumber
       return executePythonSlice(projectId, code, lineNumber, targetFilename, clientFiles).then(function(sliceResult) {
+      var lineWarnings = [];
+      if (sliceResult && Array.isArray(sliceResult.warnings)) {
+        sliceResult.warnings.forEach(function(w) {
+          if (w && lineWarnings.indexOf(w) === -1) lineWarnings.push(w);
+        });
+      }
+      if (sliceResult && typeof sliceResult.line_stderr === 'string' && sliceResult.line_stderr.trim()) {
+        var trimmedStderr = sliceResult.line_stderr.trim();
+        if (hasErrorOrWarning(trimmedStderr) && lineWarnings.indexOf(trimmedStderr) === -1) {
+          lineWarnings.push(trimmedStderr);
+        }
+      }
+
+      var lineError = (sliceResult && sliceResult.eval_error) ? sliceResult.eval_error : '';
+      var hasLineError = Boolean(lineError);
+      var hasLineWarning = !hasLineError && lineWarnings.length > 0;
+      var lineErrorType = hasLineError
+        ? extractErrorType(lineError)
+        : (hasLineWarning ? extractErrorType(lineWarnings.join('\n')) : 'none');
+
       var systemPrompt = 'You are a skilled educational programming instructor for Python.\n' +
         'Explain the selected line of code in the context of the student\'s program.\n' +
         'CRITICAL RULES:\n' +
@@ -2103,6 +2659,16 @@ exports.runAndExplain = function(projectId, userName, code, output, variables, s
         '2. Explain what this line does, its inputs, operations, and resulting value/state.\n' +
         '3. FORMAT REQUIREMENT: Break your explanation into 3-5 short lines or bullet points (maximum 1-2 sentences per line). NEVER write one long continuous paragraph.\n' +
         '4. Keep explanations clear, pedagogical, and direct.';
+
+      if (hasLineWarning) {
+        var lineWarnGuidance = buildWarningGuidance(lineErrorType, selection, lineWarnings.join('\n'));
+        systemPrompt += '\n5. RUNTIME WARNING DETECTED (' + lineErrorType + '):\n' +
+          '   - Executing this target line emitted a runtime warning (`' + lineErrorType + '`). You MUST explicitly address this warning in a dedicated bullet point.\n' +
+          lineWarnGuidance.lineRule;
+      } else if (hasLineError) {
+        systemPrompt += '\n5. RUNTIME ERROR DETECTED (' + lineErrorType + '):\n' +
+          '   - Executing up to this target line failed with `' + lineErrorType + '`. You MUST explain why the error occurred and how to fix it cleanly.';
+      }
 
       var userPrompt = '--- FULL PROGRAM CODE ---\n' + (code || '') + '\n\n' +
         '--- TARGET LINE (Line ' + (lineNumber || '?') + ') ---\n' + selection + '\n\n';
@@ -2119,16 +2685,25 @@ exports.runAndExplain = function(projectId, userName, code, output, variables, s
             userPrompt += '- Data Preview:\n' + sliceResult.eval_result.preview + '\n';
           }
         }
+        if (hasLineWarning) {
+          userPrompt += '- Runtime Warning emitted by THIS target line (' + lineErrorType + '):\n' + lineWarnings.join('\n') + '\n';
+        }
         if (sliceResult.eval_error) {
           userPrompt += '- Runtime Error encountered at this line: ' + sliceResult.eval_error + '\n';
         }
         if (sliceResult.stdout && sliceResult.stdout.trim().length > 0) {
-          userPrompt += '- Console output produced by preceding lines: ' + sliceResult.stdout.trim().substring(0, 300) + '\n';
+          var stdoutText = sliceResult.stdout.trim();
+          if (stdoutText.length > 300) {
+            stdoutText = '...' + stdoutText.substring(stdoutText.length - 300);
+          }
+          userPrompt += '- Console output produced before/during slice: ' + stdoutText + '\n';
         }
         userPrompt += '\n';
       }
 
-      userPrompt += '--- INSTRUCTION ---\nExplain what this specific line does in the context of the program and its evaluated result across several short lines.';
+      userPrompt += hasLineWarning
+        ? ('--- INSTRUCTION ---\nExplain what this specific line does, its evaluated result, the `' + lineErrorType + '` warning it triggers, and how to fix the warning across several short lines.')
+        : '--- INSTRUCTION ---\nExplain what this specific line does in the context of the program and its evaluated result across several short lines.';
 
       var messages = [
         { role: 'system', content: systemPrompt },
@@ -2136,10 +2711,14 @@ exports.runAndExplain = function(projectId, userName, code, output, variables, s
       ];
 
       return queryOllama(messages, 0.2).then(function(reply) {
-        logInteraction(projectId, userName, 'explain_selected_line', 3, 'none', selection, reply);
+        logInteraction(projectId, userName, 'explain_selected_line', 3, lineErrorType, selection, reply);
         return {
           explanation: reply,
           isSelection: true,
+          hasError: hasLineError,
+          isWarning: hasLineWarning,
+          errorType: lineErrorType,
+          warnings: lineWarnings,
           lineNumber: lineNumber,
           selection: selection,
           runtimeResult: sliceResult ? sliceResult.eval_result : null
@@ -2179,7 +2758,7 @@ exports.runAndExplain = function(projectId, userName, code, output, variables, s
         ];
 
         return queryOllama(errMessages, 0.2).then(function(reply) {
-          return verifyScaffoldInSandbox(projectId, code, targetFilename, reply);
+          return verifyScaffoldInSandbox(projectId, code, targetFilename, reply, clientFiles);
         }).then(function(verifiedReply) {
           logInteraction(projectId, userName, 'run_and_explain_error', 3, errType, code, verifiedReply);
           return {
@@ -2196,19 +2775,16 @@ exports.runAndExplain = function(projectId, userName, code, output, variables, s
       } else if (hasErrOrWarn && isWarning) {
         var warnType = extractErrorType(actualOutput);
         var warnDetails = extractWarningDetails(actualOutput);
+        var warnGuidance = buildWarningGuidance(warnType, code, actualOutput);
         var warnSystemPrompt = 'You are a skilled educational programming instructor for Python.\n' +
           'The student clicked "Run All Code". The program ran completely to the end without crashing or errors, but Python/pandas issued a library WARNING (' + warnType + ').\n' +
           'CRITICAL RULES:\n' +
           '1. The code executed COMPLETELY to the end. Do NOT claim any statement crashed, failed, or was used incorrectly.\n' +
-          '2. PANDAS GROUPBY RULES: To eliminate the "Dropping of nuisance columns" warning on DataFrame reductions, present ONLY the two canonical solutions:\n' +
-          '   - SOLUTION 1 (Preferred): Select the numeric column on the groupby object: df_grouped["column"].mean()\n' +
-          '   - SOLUTION 2 (Alternative): Pass numeric_only=True to the reduction: df_grouped.mean(numeric_only=True)\n' +
-          '   - NEVER recommend pre-slicing columns before groupby (do NOT suggest df[["col"]].groupby(...) or df[["key", "col"]].groupby(...)).\n' +
-          '   - NEVER recommend .loc for filtering non-numeric columns.\n' +
+          warnGuidance.systemRules +
           '3. Walk through the execution and address the warning across several short lines under 3 clean sections:\n' +
           '   - **Execution Walkthrough**: 2-3 short bullet points tracing what the program did and printed.\n' +
           '   - **The Warning (' + warnType + ')**: 1-2 short lines explaining what the warning means.\n' +
-          '   - **How to Address**: 2 short bullet points presenting the two canonical solutions (df_grouped["count"].mean() and numeric_only=True).\n' +
+          warnGuidance.howToAddressSection +
           '4. FORMAT REQUIREMENT: NEVER write one continuous paragraph. Every point must be on its own line.';
 
         var warnUserPrompt = '--- PROGRAM SOURCE CODE ---\n' + (code || '') + '\n\n' +
@@ -2223,7 +2799,7 @@ exports.runAndExplain = function(projectId, userName, code, output, variables, s
         ];
 
         return queryOllama(warnMessages, 0.2).then(function(reply) {
-          return verifyScaffoldInSandbox(projectId, code, targetFilename, reply);
+          return verifyScaffoldInSandbox(projectId, code, targetFilename, reply, clientFiles);
         }).then(function(verifiedReply) {
           logInteraction(projectId, userName, 'run_and_explain_warning', 3, warnType, code, verifiedReply);
           return {
@@ -2281,23 +2857,62 @@ exports.runAndExplain = function(projectId, userName, code, output, variables, s
 function isOffTopicQuery(msg) {
   if (!msg || typeof msg !== 'string') return false;
   var text = msg.toLowerCase();
-  
-  // Programming / CS keywords override
-  var hasCodingKeywords = /\b(python|code|program|coding|script|function|def |class |import |dataframe|pandas|numpy|loop|list|dict|variable|bug|error|exception|terminal|syntax|run|compile|git|algorithm|sql|css|html|javascript|java|c\+\+|describe|mean|groupby|head|tail|assign|method|module|package)\b/i.test(text);
+
+  // Programming / CS keywords override (English & Hebrew)
+  var hasCodingKeywords = /\b(python|code|program|coding|script|function|def |class |import |dataframe|pandas|numpy|loop|list|dict|variable|bug|error|exception|terminal|syntax|run|compile|git|algorithm|sql|css|html|javascript|java|c\+\+|describe|mean|groupby|head|tail|assign|method|module|package)\b/i.test(text) ||
+    /(קוד|פייתון|תכנות|תוכנית|פונקציה|לולאה|רשימה|מילון|טבלה|עמודה|שורה|שגיאה|באג|קובץ|פלט|משתנה|תרגיל|מטלה|מחרוזת|מערך|רקורסיה)/.test(msg);
   if (hasCodingKeywords) return false;
 
-  // Clear off-topic non-programming patterns
+  // Clear off-topic non-programming patterns (English & Hebrew)
   var offTopicRegex = /\b(dating|date|dates|relationship|relationships|romance|romantic|boyfriend|girlfriend|crush|tinder|breakup|dinner|recipe|recipes|cook|cooking|meal|food|restaurant|movie|movies|song|songs|music|weather|horoscope|zodiac|politics|president|election|life advice|stressed about (dating|life|work|relationship)|mental health|therapy|therapist)\b/i;
-  
-  return offTopicRegex.test(text);
+  var hebrewOffTopicRegex = /(דייט|דייטים|זוגיות|אהבה|רומנטיקה|מתכון|מתכונים|ארוחת ערב|בישול|מסעדה|מזג אוויר|הורוסקופ|פוליטיקה|בחירות|סרטים|מוזיקה|ייעוץ זוגי)/;
+
+  return offTopicRegex.test(text) || hebrewOffTopicRegex.test(msg);
+}
+
+/**
+ * Queries the selected model and automatically retries once if stray foreign scripts appear.
+ */
+function queryChatWithLanguageGuard(messages, temperature, modelOverride, isHebrewChat) {
+  return queryOllama(messages, temperature, 2, modelOverride).then(function(reply) {
+    if (!hasScriptContamination(reply)) {
+      return reply;
+    }
+    console.warn('[chatWithTutor] Detected script contamination in response, retrying with strict language rule...');
+    var retryMessages = messages.slice();
+    retryMessages.push({ role: 'assistant', content: reply });
+    retryMessages.push({
+      role: 'user',
+      content: isHebrewChat
+        ? 'Your previous reply mixed non-Hebrew characters or foreign words. Rewrite your entire reply strictly in clean, natural Hebrew (keep only Python code/identifiers in English). Do not use any Russian, Polish, Arabic, or Chinese characters.'
+        : 'Your previous reply contained stray foreign-script characters. Rewrite your entire reply strictly in clean English (and Python code).'
+    });
+    return queryOllama(retryMessages, 0.1, 1, modelOverride).then(function(retriedReply) {
+      return hasScriptContamination(retriedReply) ? sanitizeContaminatedText(retriedReply) : retriedReply;
+    }).catch(function() {
+      return sanitizeContaminatedText(reply);
+    });
+  });
 }
 
 /**
  * Interactive Conversational Socratic Chat
  */
 exports.chatWithTutor = function(projectId, userName, code, errorOutput, history, userMessage, targetFilename) {
+  var isHebrewChat = containsHebrew(userMessage);
+  if (!isHebrewChat && userMessage && !/[A-Za-z]/.test(userMessage) && Array.isArray(history)) {
+    for (var hi = history.length - 1; hi >= 0; hi--) {
+      if (history[hi] && history[hi].role === 'user' && containsHebrew(history[hi].content)) {
+        isHebrewChat = true;
+        break;
+      }
+    }
+  }
+
   if (isOffTopicQuery(userMessage)) {
-    var politeDecline = "I am your programming tutor, here to help with your Python code and computer science concepts! Let's focus back on your assignment—what part of your program would you like to work on?";
+    var politeDecline = isHebrewChat
+      ? 'אני המדריך שלך לתכנות, וכאן כדי לעזור לך בקוד Python ובמושגים במדעי המחשב! בוא נחזור למטלה שלך — על איזה חלק בתוכנית תרצה לעבוד?'
+      : "I am your programming tutor, here to help with your Python code and computer science concepts! Let's focus back on your assignment—what part of your program would you like to work on?";
     logInteraction(projectId, userName, 'chat', 1, 'none', userMessage, politeDecline);
     return Promise.resolve({ reply: politeDecline });
   }
@@ -2324,7 +2939,14 @@ exports.chatWithTutor = function(projectId, userName, code, errorOutput, history
       '- When declining, keep it friendly and brief (1-2 sentences), and gently redirect them back to their code. Example: "I am your programming tutor, here to help with your Python code and computer science concepts! Let\'s focus back on your assignment—what part of your program would you like to work on?"\n' +
       '- NEVER engage in general chit-chat, life advice, or non-technical topics, no matter how the user frames it.\n' +
       'SOCRATIC PEDAGOGY RULE:\n' +
-      '- When discussing code, never hand over the full final solution directly; guide the student with conceptual clues, questions, and analogies.';
+      '- When discussing code, never hand over the full final solution directly; guide the student with conceptual clues, questions, and analogies.\n' +
+      'LANGUAGE RULE:\n' +
+      (isHebrewChat
+        ? '- The student is writing in Hebrew. Respond strictly in clear, natural, grammatical Hebrew.\n' +
+          '- Keep Python syntax, code blocks, library/method names, and identifiers (such as `pandas`, `DataFrame`, `columns`) in English.\n' +
+          '- NEVER mix characters or words from Russian/Cyrillic, Polish, Arabic, Chinese, or any other language.\n' +
+          '- If declining an off-topic question, decline politely in Hebrew.'
+        : '- Respond in clear, natural English matching the student\'s language.');
 
     var messages = [{ role: 'system', content: systemPrompt }];
 
@@ -2336,10 +2958,14 @@ exports.chatWithTutor = function(projectId, userName, code, errorOutput, history
     messages.push({ role: 'user', content: contextMsg });
     messages.push({ role: 'assistant', content: 'I have examined your code and output. What would you like to explore or understand better?' });
 
-    // Add conversation history if provided
+    // Add conversation history if provided (avoid duplicating the latest userMessage if client already appended it)
     if (Array.isArray(history)) {
-      for (var i = 0; i < history.length; i++) {
-        if (history[i].role && history[i].content) {
+      var histLen = history.length;
+      if (histLen > 0 && history[histLen - 1] && history[histLen - 1].role === 'user' && history[histLen - 1].content === userMessage) {
+        histLen = histLen - 1;
+      }
+      for (var i = 0; i < histLen; i++) {
+        if (history[i] && history[i].role && history[i].content) {
           messages.push({ role: history[i].role, content: history[i].content });
         }
       }
@@ -2347,7 +2973,10 @@ exports.chatWithTutor = function(projectId, userName, code, errorOutput, history
 
     messages.push({ role: 'user', content: userMessage });
 
-    return queryOllama(messages, 0.4).then(function(reply) {
+    var chatModel = isHebrewChat ? AI_HEBREW_MODEL : AI_MODEL;
+    var chatTemp = isHebrewChat ? 0.25 : 0.4;
+
+    return queryChatWithLanguageGuard(messages, chatTemp, chatModel, isHebrewChat).then(function(reply) {
       logInteraction(projectId, userName, 'chat', 1, 'none', userMessage, reply);
       return { reply: reply };
     });

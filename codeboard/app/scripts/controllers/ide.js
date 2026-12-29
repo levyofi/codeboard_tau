@@ -4,8 +4,8 @@ var app = angular.module('codeboardApp');
 
 
 app.controller('IdeCtrl',
-  ['$scope', '$rootScope', '$log', '$sce', '$location', '$routeParams', '$window', '$http', '$timeout', '$uibModal', 'ProjectFactory', 'projectData', 'ltiData', 'IdeMsgService', 'IdeSnippetsSrv','UserSrv', 'WebsocketSrv',
-    function ($scope, $rootScope, $log, $sce, $location, $routeParams, $window, $http, $timeout, $uibModal, ProjectFactory, projectData, ltiData, IdeMsgService, IdeSnippetsSrv, UserSrv, WebsocketSrv) {
+  ['$scope', '$rootScope', '$log', '$sce', '$location', '$routeParams', '$window', '$http', '$timeout', '$interval', '$uibModal', 'ProjectFactory', 'projectData', 'ltiData', 'IdeMsgService', 'IdeSnippetsSrv','UserSrv', 'WebsocketSrv',
+    function ($scope, $rootScope, $log, $sce, $location, $routeParams, $window, $http, $timeout, $interval, $uibModal, ProjectFactory, projectData, ltiData, IdeMsgService, IdeSnippetsSrv, UserSrv, WebsocketSrv) {
 
 
       // First we handle all data that was injected as part of the app.js resolve.
@@ -242,13 +242,142 @@ app.controller('IdeCtrl',
       };
 
 
+      var debugKeepaliveTimer = null;
+
+      var stopDebugKeepalive = function() {
+        if (debugKeepaliveTimer) {
+          $interval.cancel(debugKeepaliveTimer);
+          debugKeepaliveTimer = null;
+        }
+      };
+
+      var interactiveStopFallbackTimer = null;
+      var cancelInteractiveStopFallback = function() {
+        if (interactiveStopFallbackTimer) {
+          $timeout.cancel(interactiveStopFallbackTimer);
+          interactiveStopFallbackTimer = null;
+        }
+      };
+
+      $scope.interactiveState = {
+        active: false,
+        ready: false,
+        busy: false,
+        hasSelection: false
+      };
+
+      var pendingInteractiveCommand = null;
+      var pendingInteractiveRestart = false;
+      var interactiveMarkerId = null;
+      var interactiveMarkerSession = null;
+
+      $scope.clearInteractiveExecutedLines = function() {
+        if (interactiveMarkerSession && interactiveMarkerId !== null) {
+          try {
+            interactiveMarkerSession.removeMarker(interactiveMarkerId);
+          } catch (e) {}
+        }
+        interactiveMarkerId = null;
+        interactiveMarkerSession = null;
+      };
+
+      $scope.setInteractiveExecutedLines = function(startLine, endLine) {
+        if (!$scope.ace || !$scope.ace.editor) return;
+        $scope.clearInteractiveExecutedLines();
+        if (startLine && startLine > 0) {
+          var session = $scope.ace.editor.getSession();
+          var Range = (window.ace && window.ace.require) ? window.ace.require('ace/range').Range : null;
+          if (Range && session) {
+            var startRow = startLine - 1;
+            var endRow = Math.max(startRow, (endLine || startLine) - 1);
+            interactiveMarkerSession = session;
+            interactiveMarkerId = session.addMarker(
+              new Range(startRow, 0, endRow, 1),
+              'cobo-interactive-executed-line',
+              'fullLine'
+            );
+          }
+        }
+      };
+
+      var encodeInteractivePayloadB64 = function(obj) {
+        var jsonStr = JSON.stringify(obj);
+        if (window.TextEncoder) {
+          var bytes = new window.TextEncoder().encode(jsonStr);
+          var bin = '';
+          for (var i = 0; i < bytes.length; i++) {
+            bin += String.fromCharCode(bytes[i]);
+          }
+          return window.btoa(bin);
+        }
+        return window.btoa(unescape(encodeURIComponent(jsonStr)));
+      };
+
+      var sendInteractivePayload = function(cmdObj) {
+        if (!cmdObj || !$scope.interactiveState.active || !$scope.interactiveState.ready) {
+          return false;
+        }
+        $scope.interactiveState.busy = true;
+        var b64 = encodeInteractivePayloadB64(cmdObj);
+        var CHUNK_SIZE = 1000;
+        if (b64.length <= CHUNK_SIZE) {
+          WebsocketSrv.sendData('<<<COBO_EXEC_B64:' + b64 + '>>>\n');
+        } else {
+          for (var offset = 0; offset < b64.length; offset += CHUNK_SIZE) {
+            WebsocketSrv.sendData('<<<COBO_EXEC_PART:' + b64.slice(offset, offset + CHUNK_SIZE) + '>>>\n');
+          }
+          WebsocketSrv.sendData('<<<COBO_EXEC_COMMIT>>>\n');
+        }
+        return true;
+      };
+
+      var flushPendingInteractiveCommand = function() {
+        if (pendingInteractiveCommand) {
+          var cmdToRun = pendingInteractiveCommand;
+          pendingInteractiveCommand = null;
+          sendInteractivePayload(cmdToRun);
+        }
+      };
+
+      var handleInteractiveSessionClosed = function(aHadError) {
+        if (pendingInteractiveRestart && $scope.teachingMode && $scope.teachingMode.isInteractive) {
+          pendingInteractiveRestart = false;
+          $timeout(function() {
+            if ($scope.teachingMode && $scope.teachingMode.isInteractive) {
+              $scope.startInteractiveSession();
+            }
+          }, 50);
+          return;
+        }
+        if ($scope.teachingMode && $scope.teachingMode.isInteractive) {
+          $scope.clearInteractiveExecutedLines();
+          addToOutput(
+            '\n<div class="cobo-repl-banner cobo-repl-banner-warn">Interactive Python session ended. Press <b>Run Line</b> or <b>Restart</b> to start a new session.</div>',
+            true
+          );
+        }
+      };
+
+      var startDebugKeepalive = function() {
+        stopDebugKeepalive();
+        // Send silent ping every 45s while paused/idle so reverse proxies keep the WS alive
+        debugKeepaliveTimer = $interval(function() {
+          if ($scope.debugInteractiveState.active && $scope.debugInteractiveState.paused) {
+            WebsocketSrv.sendData('ping\n');
+          } else if ($scope.interactiveState && $scope.interactiveState.active && $scope.interactiveState.ready && !$scope.interactiveState.busy) {
+            WebsocketSrv.sendData('<<<COBO_PING>>>\n');
+          }
+        }, 45000, 0, false);
+      };
+
+
       /**
        * Function that handles the displaying of a Mantra WebSocket output.
        * @param {string} aStreamUrl - the WS Url to connect to the Mantra container
        * @param {string} aStartUrl - the Url to start the Mantra container
        * @param {boolean} [aRenderAsHtmlOutput=false] - should the output be rendered as HTML
        */
-      var displayWSOutputStream = function(aStreamUrl, aStartUrl, aRenderAsHtmlOutput, aHasWatchData, aIsDebugInteractive, aIsDebug) {
+      var displayWSOutputStream = function(aStreamUrl, aStartUrl, aRenderAsHtmlOutput, aHasWatchData, aIsDebugInteractive, aIsDebug, aIsInteractiveRepl) {
 
         // counter for the number of messages added to the output (1 on every WS send event)
         var numOfMessages = 0;
@@ -260,12 +389,15 @@ app.controller('IdeCtrl',
         var lRenderOutputAsHTML = aRenderAsHtmlOutput || !($scope.isCompilationNeeded());
         var hasWatchData = !!aHasWatchData;
         var isDebug = (typeof aIsDebug !== 'undefined') ? !!aIsDebug : !!aIsDebugInteractive;
+        var isInteractiveRepl = !!aIsInteractiveRepl;
 
-        // buffer for accumulating raw stream when debugging to extract watch/debug payload
+        // buffer for accumulating raw stream when debugging or in interactive mode
         var rawStreamBuffer = '';
 
-        // clear the output
-        setOutput('', lRenderOutputAsHTML);
+        // clear the output (for interactive mode, keep the starting banner until READY arrives)
+        if (!isInteractiveRepl) {
+          setOutput('', lRenderOutputAsHTML);
+        }
 
         var decodePayload = function(str) {
           str = str.trim();
@@ -289,36 +421,68 @@ app.controller('IdeCtrl',
         };
 
         var cleanEchoes = function(text) {
-          return text.replace(/(?:^|\r?\n)(?:next|step|continue|return|quit|break \d+|clear \d+)(?:\r?\n|$)/g, '\n').replace(/^\n+/, '');
+          return text.replace(/(?:^|\r?\n)(?:next|step|continue|return|quit|ping|break \d+|clear \d+)(?:\r?\n|$)/g, '\n').replace(/^\n+/, '');
         };
 
-        var _extractWatchData = function(buffer) {
-          try {
-            var startTag = '<<<COBO_WATCH_DATA_START>>>';
-            var endTag = '<<<COBO_WATCH_DATA_END>>>';
-            var startIdx = buffer.indexOf(startTag);
-            var endIdx = buffer.indexOf(endTag);
-            if (startIdx !== -1 && endIdx !== -1 && endIdx > startIdx) {
-              var jsonStr = buffer.substring(startIdx + startTag.length, endIdx).trim();
-              var parsed = decodePayload(jsonStr);
-              $scope.watchVariables = parsed.variables || [];
-              $scope.watchStatus = 'done';
-              if (parsed && parsed.hadError) {
-                $scope.watchExecutionError = parsed.error || { type: 'Error', message: 'Program encountered an error and did not complete' };
+        var consumeTaggedStream = function(tagPrefix, cleanFn, onTag) {
+          var TAG_CLOSE = '>>>';
+          while (rawStreamBuffer.length > 0) {
+            var tagStartIdx = rawStreamBuffer.indexOf(tagPrefix);
+            if (tagStartIdx !== -1) {
+              if (tagStartIdx > 0) {
+                var userOutput = rawStreamBuffer.substring(0, tagStartIdx);
+                if (cleanFn) {
+                  userOutput = cleanFn(userOutput);
+                }
+                if (userOutput.length > 0) {
+                  addToOutput(userOutput, lRenderOutputAsHTML);
+                  numOfMessages += 1;
+                }
+              }
+              rawStreamBuffer = rawStreamBuffer.substring(tagStartIdx);
+              var tagEndIdx = rawStreamBuffer.indexOf(TAG_CLOSE);
+              if (tagEndIdx !== -1) {
+                var fullTag = rawStreamBuffer.substring(0, tagEndIdx + TAG_CLOSE.length);
+                var endOffset = tagEndIdx + TAG_CLOSE.length;
+                if (rawStreamBuffer.substr(endOffset, 2) === '\r\n') {
+                  endOffset += 2;
+                } else if (rawStreamBuffer.charAt(endOffset) === '\n') {
+                  endOffset += 1;
+                }
+                rawStreamBuffer = rawStreamBuffer.substring(endOffset);
+                onTag(fullTag);
               } else {
-                $scope.watchExecutionError = null;
+                break;
               }
-              if (isDebug) {
-                $scope.expandWatchPanel();
+            } else {
+              var potLen = 0;
+              var maxCheck = Math.min(rawStreamBuffer.length, tagPrefix.length - 1);
+              for (var len = maxCheck; len > 0; len--) {
+                if (tagPrefix.indexOf(rawStreamBuffer.slice(-len)) === 0) {
+                  potLen = len;
+                  break;
+                }
               }
-              $scope.$applyAsync();
-              return true;
+              var toFlush = '';
+              if (potLen > 0) {
+                toFlush = rawStreamBuffer.slice(0, -potLen);
+                rawStreamBuffer = rawStreamBuffer.slice(-potLen);
+              } else {
+                toFlush = rawStreamBuffer;
+                rawStreamBuffer = '';
+              }
+              if (toFlush.length > 0) {
+                if (cleanFn) {
+                  toFlush = cleanFn(toFlush);
+                }
+                if (toFlush.length > 0) {
+                  addToOutput(toFlush, lRenderOutputAsHTML);
+                  numOfMessages += 1;
+                }
+              }
+              break;
             }
-          } catch (e) {
-            $log.error('Error parsing watch data:', e);
-            $scope.watchStatus = 'error';
           }
-          return false;
         };
 
         var onWSOpenCallback = function () {
@@ -326,6 +490,10 @@ app.controller('IdeCtrl',
           $http.get(aStartUrl)
             .then(function (success) {
               $log.debug('websocketSrvjs.onOpen: container successfully started');
+
+              if (aIsDebugInteractive || isInteractiveRepl) {
+                startDebugKeepalive();
+              }
 
               if(ideState.actionAllowsForStopping) {
                 // send out a msg that now a container is running that could be stopped (e.g. by the user)
@@ -344,160 +512,140 @@ app.controller('IdeCtrl',
         // Function to handle the event of the WS receiving data
         var onWSDataHandler = function(aNewlyReceivedData) {
 
+          if (isInteractiveRepl) {
+            rawStreamBuffer += aNewlyReceivedData;
+            consumeTaggedStream('<<<COBO_INTERACTIVE_', null, function(fullTag) {
+              if (fullTag.indexOf('<<<COBO_INTERACTIVE_READY_B64:') === 0) {
+                $scope.interactiveState.active = true;
+                $scope.interactiveState.ready = true;
+                $scope.interactiveState.busy = false;
+                $scope.watchStatus = 'done';
+                setOutput(
+                  '<div class="cobo-repl-banner">Interactive Python ready. Press <b>Shift+Enter</b> (or <b>Run Line</b>) to run line by line, or evaluate expressions below (e.g. <code>table.column</code>).</div>',
+                  true
+                );
+                if (typeof flushPendingInteractiveCommand === 'function') {
+                  flushPendingInteractiveCommand();
+                }
+                $scope.$applyAsync();
+              } else if (fullTag === '<<<COBO_INTERACTIVE_BUSY>>>') {
+                $scope.interactiveState.busy = true;
+                $scope.$applyAsync();
+              } else if (fullTag.indexOf('<<<COBO_INTERACTIVE_DONE_B64:') === 0) {
+                var b64Done = fullTag.substring('<<<COBO_INTERACTIVE_DONE_B64:'.length, fullTag.length - 3);
+                try {
+                  var dData = decodePayload(b64Done);
+                  $scope.interactiveState.busy = false;
+                  $scope.watchVariables = dData.variables || [];
+                  $scope.watchStatus = 'done';
+                  if (dData.hadError) {
+                    $scope.watchExecutionError = dData.error || { type: 'Error', message: 'Program encountered an error' };
+                  } else {
+                    $scope.watchExecutionError = null;
+                  }
+                  if (dData.startLine) {
+                    $scope.setInteractiveExecutedLines(dData.startLine, dData.endLine || dData.startLine);
+                  }
+                  if (dData.action === 'exec_line' && dData.nextLine && $scope.ace && $scope.ace.editor) {
+                    $scope.ace.editor.gotoLine(dData.nextLine, 0, true);
+                    $scope.ace.editor.focus();
+                  }
+                } catch (iErr) {
+                  $log.error('Error parsing interactive done data:', iErr);
+                  $scope.interactiveState.busy = false;
+                }
+                $scope.$applyAsync();
+              } else if (fullTag === '<<<COBO_INTERACTIVE_PONG>>>') {
+                // Keepalive ack
+              }
+            });
+            return;
+          }
+
           if (aIsDebugInteractive) {
             rawStreamBuffer += aNewlyReceivedData;
-
-            var TAG_START_PREFIX = '<<<COBO_DEBUG_';
-            var TAG_CLOSE = '>>>';
-
-            while (rawStreamBuffer.length > 0) {
-              var tagStartIdx = rawStreamBuffer.indexOf(TAG_START_PREFIX);
-
-              if (tagStartIdx !== -1) {
-                // There is a debug tag starting at tagStartIdx.
-                // Flush everything BEFORE tagStartIdx as user console output:
-                if (tagStartIdx > 0) {
-                  var userOutput = rawStreamBuffer.substring(0, tagStartIdx);
-                  userOutput = cleanEchoes(userOutput);
-                  if (userOutput.length > 0) {
-                    addToOutput(userOutput, lRenderOutputAsHTML);
-                    numOfMessages += 1;
-                  }
+            consumeTaggedStream('<<<COBO_DEBUG_', cleanEchoes, function(fullTag) {
+              var TAG_CLOSE = '>>>';
+              if (fullTag.indexOf('<<<COBO_DEBUG_PAUSED_B64:') === 0) {
+                var b64Data = fullTag.substring('<<<COBO_DEBUG_PAUSED_B64:'.length, fullTag.length - TAG_CLOSE.length);
+                try {
+                  var pData = decodePayload(b64Data);
+                  $scope.debugInteractiveState.active = true;
+                  $scope.debugInteractiveState.paused = true;
+                  $scope.debugInteractiveState.line = pData.line;
+                  $scope.debugInteractiveState.file = pData.file;
+                  $scope.watchVariables = pData.variables || [];
+                  $scope.watchStatus = 'paused';
+                  $scope.setActiveExecutionLine(pData.line);
+                  $scope.expandWatchPanel();
+                  $scope.$applyAsync();
+                } catch (err) {
+                  $log.error('Error parsing debug paused data (b64):', err);
                 }
-
-                // Advance rawStreamBuffer to start directly with the tag
-                rawStreamBuffer = rawStreamBuffer.substring(tagStartIdx);
-
-                // Check if the closing >>> has arrived
-                var tagEndIdx = rawStreamBuffer.indexOf(TAG_CLOSE);
-                if (tagEndIdx !== -1) {
-                  // The tag is complete!
-                  var fullTag = rawStreamBuffer.substring(0, tagEndIdx + TAG_CLOSE.length);
-                  var endOffset = tagEndIdx + TAG_CLOSE.length;
-                  if (rawStreamBuffer.substr(endOffset, 2) === '\r\n') {
-                    endOffset += 2;
-                  } else if (rawStreamBuffer.charAt(endOffset) === '\n') {
-                    endOffset += 1;
-                  }
-                  rawStreamBuffer = rawStreamBuffer.substring(endOffset);
-
-                  // Process tag
-                  if (fullTag.indexOf('<<<COBO_DEBUG_PAUSED_B64:') === 0) {
-                    var b64Data = fullTag.substring('<<<COBO_DEBUG_PAUSED_B64:'.length, fullTag.length - TAG_CLOSE.length);
-                    try {
-                      var pData = decodePayload(b64Data);
-                      $scope.debugInteractiveState.active = true;
-                      $scope.debugInteractiveState.paused = true;
-                      $scope.debugInteractiveState.line = pData.line;
-                      $scope.debugInteractiveState.file = pData.file;
-                      $scope.watchVariables = pData.variables || [];
-                      $scope.watchStatus = 'paused';
-                      $scope.setActiveExecutionLine(pData.line);
-                      $scope.expandWatchPanel();
-                      $scope.$applyAsync();
-                    } catch (err) {
-                      $log.error('Error parsing debug paused data (b64):', err);
-                    }
-                  } else if (fullTag.indexOf('<<<COBO_DEBUG_PAUSED:') === 0) {
-                    var jsonStr = fullTag.substring('<<<COBO_DEBUG_PAUSED:'.length, fullTag.length - TAG_CLOSE.length);
-                    try {
-                      var pData = decodePayload(jsonStr);
-                      $scope.debugInteractiveState.active = true;
-                      $scope.debugInteractiveState.paused = true;
-                      $scope.debugInteractiveState.line = pData.line;
-                      $scope.debugInteractiveState.file = pData.file;
-                      $scope.watchVariables = pData.variables || [];
-                      $scope.watchStatus = 'paused';
-                      $scope.setActiveExecutionLine(pData.line);
-                      $scope.expandWatchPanel();
-                      $scope.$applyAsync();
-                    } catch (err) {
-                      $log.error('Error parsing debug paused data (plain):', err);
-                    }
-                  } else if (fullTag.indexOf('<<<COBO_DEBUG_FINISHED_B64:') === 0) {
-                    var b64Finish = fullTag.substring('<<<COBO_DEBUG_FINISHED_B64:'.length, fullTag.length - TAG_CLOSE.length);
-                    try {
-                      var fData = decodePayload(b64Finish);
-                      if (fData && fData.variables) {
-                        $scope.watchVariables = fData.variables;
-                      }
-                      if (fData && fData.hadError) {
-                        $scope.watchExecutionError = fData.error || { type: 'Error', message: 'Program encountered an error and did not complete' };
-                      } else {
-                        $scope.watchExecutionError = null;
-                      }
-                    } catch (fErr) {
-                      $log.error('Error parsing debug finished data (b64):', fErr);
-                    }
-                    $scope.debugInteractiveState.active = false;
-                    $scope.debugInteractiveState.paused = false;
-                    $scope.watchStatus = 'done';
-                    $scope.clearActiveExecutionLine();
-                    if (isDebug) {
-                      $scope.expandWatchPanel();
-                    }
-                    $scope.$applyAsync();
-                  } else if (fullTag.indexOf('<<<COBO_DEBUG_FINISHED:') === 0) {
-                    var finishStr = fullTag.substring('<<<COBO_DEBUG_FINISHED:'.length, fullTag.length - TAG_CLOSE.length);
-                    try {
-                      var fData2 = decodePayload(finishStr);
-                      if (fData2 && fData2.variables) {
-                        $scope.watchVariables = fData2.variables;
-                      }
-                      if (fData2 && fData2.hadError) {
-                        $scope.watchExecutionError = fData2.error || { type: 'Error', message: 'Program encountered an error and did not complete' };
-                      } else {
-                        $scope.watchExecutionError = null;
-                      }
-                    } catch (fErr2) {}
-                    $scope.debugInteractiveState.active = false;
-                    $scope.debugInteractiveState.paused = false;
-                    $scope.watchStatus = 'done';
-                    $scope.clearActiveExecutionLine();
-                    if (isDebug) {
-                      $scope.expandWatchPanel();
-                    }
-                    $scope.$applyAsync();
-                  } else if (fullTag.indexOf('<<<COBO_DEBUG_INFO:') === 0) {
-                    // Internal debug info (e.g. breakpoint acknowledged)
-                  }
-                  // Continue while loop to process remainder of rawStreamBuffer
-                } else {
-                  // Incomplete tag! Awaiting more chunks over WebSocket.
-                  // DO NOT output anything to console, keep waiting!
-                  break;
+              } else if (fullTag.indexOf('<<<COBO_DEBUG_PAUSED:') === 0) {
+                var jsonStr = fullTag.substring('<<<COBO_DEBUG_PAUSED:'.length, fullTag.length - TAG_CLOSE.length);
+                try {
+                  var pData2 = decodePayload(jsonStr);
+                  $scope.debugInteractiveState.active = true;
+                  $scope.debugInteractiveState.paused = true;
+                  $scope.debugInteractiveState.line = pData2.line;
+                  $scope.debugInteractiveState.file = pData2.file;
+                  $scope.watchVariables = pData2.variables || [];
+                  $scope.watchStatus = 'paused';
+                  $scope.setActiveExecutionLine(pData2.line);
+                  $scope.expandWatchPanel();
+                  $scope.$applyAsync();
+                } catch (err2) {
+                  $log.error('Error parsing debug paused data (plain):', err2);
                 }
-              } else {
-                // No tag start currently in buffer.
-                // Check if buffer ends with an incomplete prefix of TAG_START_PREFIX
-                var potLen = 0;
-                var maxCheck = Math.min(rawStreamBuffer.length, TAG_START_PREFIX.length - 1);
-                for (var len = maxCheck; len > 0; len--) {
-                  if (TAG_START_PREFIX.indexOf(rawStreamBuffer.slice(-len)) === 0) {
-                    potLen = len;
-                    break;
+              } else if (fullTag.indexOf('<<<COBO_DEBUG_FINISHED_B64:') === 0) {
+                var b64Finish = fullTag.substring('<<<COBO_DEBUG_FINISHED_B64:'.length, fullTag.length - TAG_CLOSE.length);
+                try {
+                  var fData = decodePayload(b64Finish);
+                  if (fData && fData.variables) {
+                    $scope.watchVariables = fData.variables;
                   }
-                }
-
-                var toFlush = '';
-                if (potLen > 0) {
-                  toFlush = rawStreamBuffer.slice(0, -potLen);
-                  rawStreamBuffer = rawStreamBuffer.slice(-potLen);
-                } else {
-                  toFlush = rawStreamBuffer;
-                  rawStreamBuffer = '';
-                }
-
-                if (toFlush.length > 0) {
-                  toFlush = cleanEchoes(toFlush);
-                  if (toFlush.length > 0) {
-                    addToOutput(toFlush, lRenderOutputAsHTML);
-                    numOfMessages += 1;
+                  if (fData && fData.hadError) {
+                    $scope.watchExecutionError = fData.error || { type: 'Error', message: 'Program encountered an error and did not complete' };
+                  } else {
+                    $scope.watchExecutionError = null;
                   }
+                } catch (fErr) {
+                  $log.error('Error parsing debug finished data (b64):', fErr);
                 }
-                break;
+                $scope.debugInteractiveState.active = false;
+                $scope.debugInteractiveState.paused = false;
+                $scope.watchStatus = 'done';
+                $scope.clearActiveExecutionLine();
+                if (isDebug) {
+                  $scope.expandWatchPanel();
+                }
+                $scope.$applyAsync();
+              } else if (fullTag.indexOf('<<<COBO_DEBUG_FINISHED:') === 0) {
+                var finishStr = fullTag.substring('<<<COBO_DEBUG_FINISHED:'.length, fullTag.length - TAG_CLOSE.length);
+                try {
+                  var fData2 = decodePayload(finishStr);
+                  if (fData2 && fData2.variables) {
+                    $scope.watchVariables = fData2.variables;
+                  }
+                  if (fData2 && fData2.hadError) {
+                    $scope.watchExecutionError = fData2.error || { type: 'Error', message: 'Program encountered an error and did not complete' };
+                  } else {
+                    $scope.watchExecutionError = null;
+                  }
+                } catch (fErr2) {}
+                $scope.debugInteractiveState.active = false;
+                $scope.debugInteractiveState.paused = false;
+                $scope.watchStatus = 'done';
+                $scope.clearActiveExecutionLine();
+                if (isDebug) {
+                  $scope.expandWatchPanel();
+                }
+                $scope.$applyAsync();
+              } else if (fullTag.indexOf('<<<COBO_DEBUG_INFO:') === 0) {
+                // Internal debug info (e.g. breakpoint acknowledged)
               }
-            }
+            });
             return;
           }
 
@@ -628,6 +776,30 @@ app.controller('IdeCtrl',
 
         // Function to handle the event of the WS closing
         var onWSCloseCallback = function(aHadError) {
+          stopDebugKeepalive();
+          cancelInteractiveStopFallback();
+
+          if (isInteractiveRepl) {
+            if (rawStreamBuffer.length > 0 && rawStreamBuffer.indexOf('<<<COBO_INTERACTIVE_') === -1) {
+              addToOutput(rawStreamBuffer, lRenderOutputAsHTML);
+              numOfMessages += 1;
+            }
+            rawStreamBuffer = '';
+            $scope.interactiveState.active = false;
+            $scope.interactiveState.ready = false;
+            $scope.interactiveState.busy = false;
+            if ($scope.watchStatus === 'running') {
+              $scope.watchStatus = 'done';
+            }
+            $rootScope.$broadcast(IdeMsgService.msgStoppableActionGone().msg);
+            setEnabledActions(1,1,1,1,1);
+            if (typeof handleInteractiveSessionClosed === 'function') {
+              handleInteractiveSessionClosed(aHadError);
+            }
+            $scope.$applyAsync();
+            return;
+          }
+
           if (aIsDebugInteractive) {
             // Flush any remaining non-tag output
             if (rawStreamBuffer.length > 0 && rawStreamBuffer.indexOf('<<<COBO_DEBUG_') === -1) {
@@ -715,7 +887,10 @@ app.controller('IdeCtrl',
         // if the editor is currently displaying a file, we need to store the content first
         if ($scope.ace.currentNodeId !== -1) {
           // if the value is !== -1, then some tab is open
-          ProjectFactory.getNode($scope.ace.currentNodeId).content = $scope.ace.editor.getSession().getValue();
+          var currentNode = ProjectFactory.getNode($scope.ace.currentNodeId);
+          if (currentNode && !currentNode.isLargePreview && !currentNode.isImagePreview) {
+            currentNode.content = $scope.ace.editor.getSession().getValue();
+          }
         }
       }
 
@@ -787,13 +962,23 @@ app.controller('IdeCtrl',
        * Function that executes a compilation of the current project.
        * @param runCleanCompile if true, a clean-compilation will be requested
        */
-      var compileProject = function (runCleanCompile, isDebugWatch, isDebugInteractive, debugBreakpoints) {
+      var compileProject = function (runCleanCompile, isDebugWatch, isDebugInteractive, debugBreakpoints, isInteractiveRepl) {
 
         // make sure we saved the content before compiling
         saveCurrentlyDisplayedContent();
 
         // remove previous compilation results
-        if (isDebugInteractive) {
+        if (isInteractiveRepl) {
+          ideState.actionAllowsForStopping = true;
+          setOutput('<div class="cobo-repl-banner">Starting Interactive Python session...</div>', true);
+          $scope.watchStatus = 'running';
+          $scope.watchVariables = [];
+          $scope.watchExecutionError = null;
+          $scope.interactiveState.active = true;
+          $scope.interactiveState.ready = false;
+          $scope.interactiveState.busy = true;
+          $scope.clearInteractiveExecutedLines();
+        } else if (isDebugInteractive) {
           setOutput('Starting interactive debugger...\n', false);
           $scope.watchStatus = 'running';
           $scope.watchVariables = [];
@@ -818,8 +1003,10 @@ app.controller('IdeCtrl',
         // disable all actions till the compile request is completed
         setEnabledActions(0,0,0,0,0);
 
+        var isLectureMode = !!($scope.teachingMode && $scope.teachingMode.isPresentation);
+
         // the factory makes the call to the server, returns a promise
-        var promise = ProjectFactory.compileProject(runCleanCompile, isDebugWatch, isDebugInteractive, debugBreakpoints);
+        var promise = ProjectFactory.compileProject(runCleanCompile, isDebugWatch, isDebugInteractive, debugBreakpoints, isLectureMode, isInteractiveRepl);
 
         // handler for when the promise is resolved
         promise.then(
@@ -831,7 +1018,7 @@ app.controller('IdeCtrl',
             // the success case gives us a url to the Mantra WebSocket and a url how to start the container
             var isDebug = !!(isDebugWatch || isDebugInteractive);
             var hasWatchData = isDebug || !($scope.isCompilationNeeded());
-            displayWSOutputStream(data.streamUrl, data.startUrl, !($scope.isCompilationNeeded()), hasWatchData, isDebugInteractive, isDebug);
+            displayWSOutputStream(data.streamUrl, data.startUrl, !($scope.isCompilationNeeded()), hasWatchData, isDebugInteractive, isDebug, isInteractiveRepl);
           },
           function (reason) {
             // the error callback
@@ -840,6 +1027,12 @@ app.controller('IdeCtrl',
             setOutput('Error while trying to run your program. The server responded:\n' + reason, false);
             $scope.watchStatus = 'error';
             $scope.watchExecutionError = { type: 'Server Error', message: reason || 'Failed to start execution' };
+            if (isInteractiveRepl) {
+              $scope.interactiveState.active = false;
+              $scope.interactiveState.ready = false;
+              $scope.interactiveState.busy = false;
+              pendingInteractiveCommand = null;
+            }
             if (isDebugInteractive) {
               $scope.debugInteractiveState.active = false;
               $scope.debugInteractiveState.paused = false;
@@ -1055,6 +1248,41 @@ app.controller('IdeCtrl',
         isVisible: false // by default, the editor is hidden
       };
 
+      $scope.imagePreview = {
+        isVisible: false,
+        src: '',
+        filename: '',
+        formatLabel: '',
+        sizeLabel: '',
+        isEmpty: false
+      };
+
+      var isBinaryImageFilename = function(filename) {
+        return typeof filename === 'string' && /\.(png|jpe?g)$/i.test(filename);
+      };
+
+      var isBinaryImageDataUri = function(content) {
+        return typeof content === 'string' && /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(content);
+      };
+
+      var formatBinarySize = function(bytes) {
+        if (bytes === null || bytes === undefined || isNaN(bytes)) return '';
+        if (bytes < 1024) return bytes + ' B';
+        if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+        return (bytes / (1024 * 1024)).toFixed(2) + ' MB';
+      };
+
+      var estimateDataUriDecodedBytes = function(dataUri) {
+        if (typeof dataUri !== 'string') return 0;
+        var commaIdx = dataUri.indexOf(',');
+        if (commaIdx === -1) return 0;
+        var b64 = dataUri.slice(commaIdx + 1);
+        var padding = 0;
+        if (b64.slice(-2) === '==') padding = 2;
+        else if (b64.slice(-1) === '=') padding = 1;
+        return Math.max(0, Math.floor((b64.length * 3) / 4) - padding);
+      };
+
 
       /**
        * Function that's called when the ace editor is loaded the first time.
@@ -1065,6 +1293,7 @@ app.controller('IdeCtrl',
         // we store access to the ace instance
         $scope.ace.editor = aEditor;
         setupAceGutterBreakpoints(aEditor);
+        setupAceInteractiveControls(aEditor);
       };
 
 
@@ -1096,15 +1325,22 @@ app.controller('IdeCtrl',
       };
 
 
-      /** Settings for Teaching Mode (Lecture / Presentation and Student Preview) */
+      /** Settings for Teaching Mode (Lecture / Presentation, Interactive Mode, and Student Preview) */
       $scope.teachingMode = {
         isPresentation: false,
         isStudentPreview: false,
         isReadOnly: false,
+        isInteractive: false,
         previousFontSize: '12px',
         presentationFontSize: 18,
         watchFontSize: 16,
         terminalFontSize: 16
+      };
+
+      /** Returns true if current project language is Python or Python-UnitTest */
+      $scope.isPythonProject = function () {
+        var lang = ProjectFactory.getProject().language;
+        return lang === 'Python' || lang === 'Python-UnitTest';
       };
 
       /**
@@ -1332,12 +1568,189 @@ app.controller('IdeCtrl',
       };
 
       /**
+       * Starts a persistent Interactive Python session (cobo_interactive.py) for staff.
+       */
+      $scope.startInteractiveSession = function (queuedCmd) {
+        if (!$scope.currentRoleIsStaff() || !$scope.isPythonProject() || $scope.teachingMode.isStudentPreview) {
+          return;
+        }
+        if (queuedCmd) {
+          pendingInteractiveCommand = queuedCmd;
+        }
+        cancelInteractiveStopFallback();
+        compileProject(false, false, false, null, true);
+      };
+
+      /**
+       * Stops the active Interactive Python container cleanly.
+       */
+      $scope.stopInteractiveSession = function () {
+        stopDebugKeepalive();
+        cancelInteractiveStopFallback();
+        if (!$scope.interactiveState.active) {
+          return;
+        }
+        if ($scope.interactiveState.busy) {
+          stopAction();
+        } else {
+          WebsocketSrv.sendData('<<<COBO_INTERACTIVE_QUIT>>>\n');
+          interactiveStopFallbackTimer = $timeout(function() {
+            if ($scope.interactiveState.active) {
+              stopAction();
+            }
+          }, 1000);
+        }
+      };
+
+      /**
+       * Restarts the Interactive Python session with a clean namespace.
+       */
+      $scope.restartInteractiveSession = function () {
+        if (!$scope.currentRoleIsStaff() || !$scope.isPythonProject()) {
+          return;
+        }
+        pendingInteractiveCommand = null;
+        $scope.clearInteractiveExecutedLines();
+        if ($scope.interactiveState.active) {
+          pendingInteractiveRestart = true;
+          $scope.stopInteractiveSession();
+        } else {
+          pendingInteractiveRestart = false;
+          $scope.startInteractiveSession();
+        }
+      };
+
+      /**
+       * Toggles Interactive Python Mode (REPL & line-by-line execution) for lecturers/TAs.
+       * Independent of Lecture / Presentation Mode.
+       */
+      $scope.toggleInteractiveMode = function () {
+        if (!$scope.currentRoleIsStaff() || !$scope.isPythonProject()) {
+          return;
+        }
+        if (!$scope.teachingMode.isInteractive && $scope.teachingMode.isStudentPreview) {
+          $scope.teachingMode.isStudentPreview = false;
+          $rootScope.$broadcast('teaching:studentPreviewChanged', false);
+        }
+        if (!$scope.teachingMode.isInteractive && $scope.debugInteractiveState.active) {
+          $scope.debugStop();
+        }
+
+        $scope.teachingMode.isInteractive = !$scope.teachingMode.isInteractive;
+        $log.debug('Teaching mode toggle: isInteractive =', $scope.teachingMode.isInteractive);
+
+        if ($scope.teachingMode.isInteractive) {
+          $scope.startInteractiveSession();
+          if ($scope.ace && $scope.ace.editor) {
+            $scope.ace.editor.focus();
+          }
+        } else {
+          pendingInteractiveCommand = null;
+          pendingInteractiveRestart = false;
+          $scope.clearInteractiveExecutedLines();
+          $scope.stopInteractiveSession();
+        }
+      };
+
+      var getActivePythonNode = function () {
+        if (!$scope.ace || !$scope.ace.editor || $scope.ace.currentNodeId === -1) {
+          return null;
+        }
+        var node = ProjectFactory.getNode($scope.ace.currentNodeId);
+        if (!node || !node.filename || !/\.py$/i.test(node.filename)) {
+          return null;
+        }
+        return node;
+      };
+
+      var dispatchInteractiveCommand = function (cmdObj) {
+        if (!$scope.teachingMode.isInteractive || $scope.interactiveState.busy) {
+          return;
+        }
+        if ($scope.interactiveState.active && $scope.interactiveState.ready) {
+          sendInteractivePayload(cmdObj);
+        } else if ($scope.interactiveState.active) {
+          pendingInteractiveCommand = cmdObj;
+        } else {
+          $scope.startInteractiveSession(cmdObj);
+        }
+      };
+
+      /**
+       * Runs the selected text in Ace editor, or the current statement/line under the cursor
+       * and advances the cursor to the next executable line.
+       */
+      $scope.runInteractiveSelectionOrLine = function () {
+        if (!$scope.teachingMode.isInteractive || $scope.interactiveState.busy) {
+          return;
+        }
+        var node = getActivePythonNode();
+        if (!node) {
+          addToOutput('<div class="cobo-repl-banner cobo-repl-banner-warn">Open a Python (<code>.py</code>) file in the editor to run lines interactively.</div>', true);
+          return;
+        }
+        saveCurrentlyDisplayedContent();
+
+        var selectedText = $scope.ace.editor.getSelectedText();
+        var cmdObj;
+        if (selectedText && selectedText.trim().length > 0) {
+          cmdObj = {
+            action: 'exec_code',
+            code: selectedText,
+            filename: node.filename
+          };
+        } else {
+          var pos = $scope.ace.editor.getCursorPosition();
+          var cursorLine = (pos && typeof pos.row === 'number') ? (pos.row + 1) : 1;
+          var fullCode = $scope.ace.editor.getSession().getValue();
+          cmdObj = {
+            action: 'exec_line',
+            code: fullCode,
+            line: cursorLine,
+            filename: node.filename
+          };
+        }
+        dispatchInteractiveCommand(cmdObj);
+      };
+
+      /**
+       * Runs the entire active Python file in Interactive Mode, auto-printing bare expressions.
+       */
+      $scope.runInteractiveAll = function () {
+        if (!$scope.teachingMode.isInteractive || $scope.interactiveState.busy) {
+          return;
+        }
+        var node = getActivePythonNode();
+        if (!node) {
+          addToOutput('<div class="cobo-repl-banner cobo-repl-banner-warn">Open a Python (<code>.py</code>) file in the editor to run in Interactive Mode.</div>', true);
+          return;
+        }
+        saveCurrentlyDisplayedContent();
+        var fullCode = $scope.ace.editor.getSession().getValue();
+        dispatchInteractiveCommand({
+          action: 'exec_all',
+          code: fullCode,
+          filename: node.filename
+        });
+      };
+
+      /**
+       * Clears the terminal output while preserving the live Interactive Python session and variables.
+       */
+      $scope.clearInteractiveOutput = function () {
+        setOutput('<div class="cobo-repl-banner">Terminal cleared (Python session &amp; variables remain active).</div>', true);
+      };
+
+      /**
        * Toggles Student Preview Mode for Project Owners.
        */
       $scope.togglePreviewStudent = function () {
-        // Enforce mutual exclusivity: exit Lecture Mode before entering Student Preview
+        // Enforce mutual exclusivity: exit Lecture Mode and Interactive Mode before entering Student Preview
         if (!$scope.teachingMode.isStudentPreview && $scope.teachingMode.isPresentation) {
           $scope.togglePresentationMode();
+        }
+        if (!$scope.teachingMode.isStudentPreview && $scope.teachingMode.isInteractive) {
+          $scope.toggleInteractiveMode();
         }
 
         $scope.teachingMode.isStudentPreview = !$scope.teachingMode.isStudentPreview;
@@ -1476,6 +1889,7 @@ app.controller('IdeCtrl',
       $scope.aiState = {
         mode: 'hints', // 'hints' | 'explain' | 'predict'
         loading: false,
+        chatLoading: false,
         error: null,
         hintLevel: 3, // Tier 3 by default
         hintData: null,
@@ -1586,6 +2000,7 @@ app.controller('IdeCtrl',
 
       function getAllProjectFiles() {
         saveCurrentlyDisplayedContent();
+        var LARGE_DATA_THRESHOLD = 500 * 1024;
         var files = [];
         try {
           var prj = ProjectFactory.getProject();
@@ -1595,14 +2010,28 @@ app.controller('IdeCtrl',
               var node = allNodes[i];
               if (node && !node.isFolder && node.filename) {
                 var content = node.content || '';
-                if ($scope.ace && $scope.ace.currentNodeId === node.id && $scope.ace.editor && $scope.ace.editor.getSession()) {
-                  try {
-                    content = $scope.ace.editor.getSession().getValue();
-                  } catch (e) {}
-                } else if (node.session && typeof node.session.getValue === 'function') {
-                  try {
-                    content = node.session.getValue();
-                  } catch (e2) {}
+                var isDataExt = /\.(csv|txt)$/i.test(node.filename);
+                var isImageFile = isBinaryImageFilename(node.filename) || isBinaryImageDataUri(content);
+                var isLargeContent = (typeof content === 'string' && content.length > LARGE_DATA_THRESHOLD);
+
+                // Omit large (>500 KB) persisted CSV/TXT data files and persisted binary images from the browser AI payload;
+                // aiService.js loads missing project files directly from MySQL before executing Python in Mantra.
+                if (((isDataExt && isLargeContent) || isImageFile) && node.id > 0) {
+                  continue;
+                }
+
+                // For read-only large previews or binary images, keep full node.content instead of Ace session text
+                if (!node.isLargePreview && !node.isImagePreview) {
+                  if ($scope.ace && $scope.ace.currentNodeId === node.uniqueId &&
+                      $scope.ace.editor && $scope.ace.editor.getSession()) {
+                    try {
+                      content = $scope.ace.editor.getSession().getValue();
+                    } catch (e) {}
+                  } else if (node.session && typeof node.session.getValue === 'function') {
+                    try {
+                      content = node.session.getValue();
+                    } catch (e2) {}
+                  }
                 }
                 var p = (node.path ? node.path + '/' : '') + node.filename;
                 p = p.replace(/^\/+/, '');
@@ -1800,24 +2229,24 @@ app.controller('IdeCtrl',
           var stage = 'Inspecting code logic and structure...';
           var step = 1;
 
-          if (elapsed < 3) {
-            pct = Math.round(8 + (elapsed / 3) * 17);
+          if (elapsed < 4) {
+            pct = Math.round(8 + (elapsed / 4) * 17);
             stage = 'Inspecting code logic and structure...';
             step = 1;
-          } else if (elapsed < 7) {
-            pct = Math.round(25 + ((elapsed - 3) / 4) * 30);
+          } else if (elapsed < 12) {
+            pct = Math.round(25 + ((elapsed - 4) / 8) * 30);
             stage = 'Formulating practical comprehension questions...';
             step = 2;
-          } else if (elapsed < 12) {
-            pct = Math.round(55 + ((elapsed - 7) / 5) * 23);
+          } else if (elapsed < 22) {
+            pct = Math.round(55 + ((elapsed - 12) / 10) * 23);
             stage = 'Composing multiple-choice options & explanations...';
             step = 3;
-          } else if (elapsed < 16) {
-            pct = Math.round(78 + ((elapsed - 12) / 4) * 12);
+          } else if (elapsed < 34) {
+            pct = Math.round(78 + ((elapsed - 22) / 12) * 12);
             stage = 'Reviewing questions batch for your code...';
             step = 4;
           } else {
-            pct = Math.min(96, Math.round(90 + (1 - Math.exp(-(elapsed - 16) / 8)) * 6));
+            pct = Math.min(96, Math.round(90 + (1 - Math.exp(-(elapsed - 34) / 14)) * 6));
             stage = 'Finalizing questions batch...';
             step = 4;
           }
@@ -1834,6 +2263,7 @@ app.controller('IdeCtrl',
 
       // Feature 2: Test My Understanding (Execution-grounded, logic-focused, deduplicated)
       $scope.requestPredictOutput = function() {
+        if ($scope.aiState.isThinkingQuestions) return;
         $scope.aiState.loading = true;
         $scope.aiState.error = null;
         $scope.aiState.predictSelectedOption = null;
@@ -1865,12 +2295,25 @@ app.controller('IdeCtrl',
           selection: selectedText || '',
           lineNumber: lineNumber,
           previousQuestions: $scope.aiState.askedQuestions || [],
-          targetFilename: getMainFilename()
+          targetFilename: getMainFilename(),
+          files: getAllProjectFiles()
         };
 
-        $http.post('/api/projects/' + $routeParams.projectId + '/ai/predict-output', payload)
+        $http.post('/api/projects/' + $routeParams.projectId + '/ai/predict-output', payload, { timeout: 105000 })
           .then(function(res) {
             $scope.stopPredictProgress();
+            var data = (res && res.data && typeof res.data === 'object') ? res.data : null;
+            var batch = (data && Array.isArray(data.questions) && data.questions.length > 0)
+              ? data.questions
+              : ((data && data.question) ? [data] : []);
+
+            if (batch.length === 0) {
+              $scope.aiState.loading = false;
+              $scope.aiState.isThinkingQuestions = false;
+              $scope.aiState.error = 'Received an invalid response while generating questions. Please try again.';
+              return;
+            }
+
             if ($scope.aiState.predictProgress) {
               $scope.aiState.predictProgress.percent = 100;
               $scope.aiState.predictProgress.stageText = 'Questions ready!';
@@ -1880,9 +2323,6 @@ app.controller('IdeCtrl',
             $timeout(function() {
               $scope.aiState.loading = false;
               $scope.aiState.isThinkingQuestions = false;
-              var batch = (res.data && Array.isArray(res.data.questions) && res.data.questions.length > 0)
-                ? res.data.questions
-                : (res.data ? [res.data] : []);
 
               // Ensure every question has uppercase correctOption
               batch.forEach(function(q) {
@@ -1893,7 +2333,7 @@ app.controller('IdeCtrl',
 
               $scope.aiState.predictQuestions = batch;
               $scope.aiState.predictQuestionIndex = 0;
-              $scope.aiState.predictData = batch[0] || res.data;
+              $scope.aiState.predictData = batch[0] || data;
               $scope.aiState.predictUserAnswers = {};
               $scope.aiState.predictSelectedOption = null;
               $scope.aiState.predictResultChecked = false;
@@ -1910,7 +2350,11 @@ app.controller('IdeCtrl',
             $scope.stopPredictProgress();
             $scope.aiState.loading = false;
             $scope.aiState.isThinkingQuestions = false;
-            $scope.aiState.error = (err.data && err.data.error) ? err.data.error : 'Failed to generate questions';
+            if (err && (err.status === -1 || err.status === 504 || err.status === 524)) {
+              $scope.aiState.error = 'Question generation timed out while waiting for the AI server. Please try again.';
+            } else {
+              $scope.aiState.error = (err && err.data && err.data.error) ? err.data.error : 'Failed to generate questions';
+            }
           });
       };
 
@@ -2167,10 +2611,19 @@ app.controller('IdeCtrl',
           });
       };
 
+      function scrollAiChatToBottom() {
+        $timeout(function() {
+          var el = document.getElementById('aiChatHistoryBox');
+          if (el) {
+            el.scrollTop = el.scrollHeight;
+          }
+        }, 0);
+      }
+
       // Interactive Chat
       $scope.sendAiChat = function() {
         var msg = $scope.aiState.chatInput;
-        if (!msg || !msg.trim() || $scope.aiState.loading) return;
+        if (!msg || !msg.trim() || $scope.aiState.loading || $scope.aiState.chatLoading) return;
 
         var clean = msg.trim().toLowerCase().replace(/[?!.]+$/, '');
         if (clean === 'ask me questions' || clean === 'ask me a question' || clean === 'ask questions' || clean === 'ask a question' || clean === 'test me' || clean === 'quiz me') {
@@ -2183,7 +2636,8 @@ app.controller('IdeCtrl',
 
         $scope.aiState.chatMessages.push({ role: 'user', content: msg });
         $scope.aiState.chatInput = '';
-        $scope.aiState.loading = true;
+        $scope.aiState.chatLoading = true;
+        scrollAiChatToBottom();
 
         var payload = {
           code: getMainProgramCode(),
@@ -2195,12 +2649,14 @@ app.controller('IdeCtrl',
 
         $http.post('/api/projects/' + $routeParams.projectId + '/ai/chat', payload)
           .then(function(res) {
-            $scope.aiState.loading = false;
+            $scope.aiState.chatLoading = false;
             $scope.aiState.chatMessages.push({ role: 'assistant', content: res.data.reply });
+            scrollAiChatToBottom();
           })
           .catch(function(err) {
-            $scope.aiState.loading = false;
+            $scope.aiState.chatLoading = false;
             $scope.aiState.chatMessages.push({ role: 'assistant', content: 'Sorry, I encountered an issue: ' + ((err.data && err.data.error) ? err.data.error : 'Network error') });
+            scrollAiChatToBottom();
           });
       };
 
@@ -2234,22 +2690,69 @@ app.controller('IdeCtrl',
         return $sce.trustAsHtml(html || '');
       };
 
+      $scope.isHebrewText = function(text) {
+        if (!text || typeof text !== 'string') return false;
+        var prose = text
+          .replace(/```[\s\S]*?```/g, ' ')
+          .replace(/`[^`\n]+`/g, ' ');
+        var hebrewMatches = prose.match(/[\u0590-\u05FF]/g);
+        if (!hebrewMatches || hebrewMatches.length < 2) return false;
+        var latinMatches = prose.match(/[A-Za-z]/g);
+        var hebCount = hebrewMatches.length;
+        var latCount = latinMatches ? latinMatches.length : 0;
+        return hebCount >= 4 || hebCount >= latCount * 0.25;
+      };
+
       $scope.renderMarkdown = function(raw) {
         if (!raw || typeof raw !== 'string') {
           return $sce.trustAsHtml('');
         }
-        var text = raw;
+        var isRtl = $scope.isHebrewText(raw);
+        var text = raw.replace(/\r\n?/g, '\n');
         var codeBlocks = [];
 
-        // 1. Triple-backtick code blocks (```python ... ``` or ``` ... ```)
-        text = text.replace(/```(?:[a-zA-Z0-9_-]+)?\n?([\s\S]*?)```/g, function(match, codeContent) {
+        function dedentCode(codeText) {
+          var lines = codeText.split('\n');
+          while (lines.length > 0 && /^\s*$/.test(lines[0])) {
+            lines.shift();
+          }
+          while (lines.length > 0 && /^\s*$/.test(lines[lines.length - 1])) {
+            lines.pop();
+          }
+          var minIndent = null;
+          var idx;
+          for (idx = 0; idx < lines.length; idx++) {
+            if (/^\s*$/.test(lines[idx])) continue;
+            var m = lines[idx].match(/^[ \t]*/);
+            var indentLen = m ? m[0].length : 0;
+            if (minIndent === null || indentLen < minIndent) {
+              minIndent = indentLen;
+            }
+          }
+          if (minIndent && minIndent > 0) {
+            for (idx = 0; idx < lines.length; idx++) {
+              lines[idx] = lines[idx].slice(minIndent);
+            }
+          }
+          return lines.join('\n');
+        }
+
+        function pushCodeBlock(rawCode, marginCss) {
           var placeholder = ':::CODEBLOCK' + codeBlocks.length + ':::';
-          var safeCode = codeContent
+          var cleanCode = dedentCode(rawCode)
             .replace(/&/g, '&amp;')
             .replace(/</g, '&lt;')
             .replace(/>/g, '&gt;');
-          codeBlocks.push('<pre style="background: #2d3436; color: #f5f6fa; padding: 8px 12px; border-radius: 4px; font-size: 11px; overflow-x: auto; margin: 8px 0; font-family: Consolas, Monaco, monospace; border: 1px solid #485460; line-height: 1.4;"><code>' + safeCode.trim() + '</code></pre>');
+          codeBlocks.push(
+            '<pre dir="ltr" style="background: #2d3436; color: #f5f6fa; padding: 8px 12px; border-radius: 4px; font-size: 11px; overflow-x: auto; margin: ' + marginCss + '; font-family: Consolas, Monaco, monospace; border: 1px solid #485460; line-height: 1.4; text-align: left; text-indent: 0; unicode-bidi: isolate;">' +
+            '<code style="display: block; padding: 0; margin: 0; white-space: pre; text-indent: 0; background: transparent; color: inherit; font-size: inherit;">' + cleanCode + '</code></pre>'
+          );
           return placeholder;
+        }
+
+        // 1. Triple-backtick code blocks (```python ... ``` or ``` ... ```), including indented fences
+        text = text.replace(/[ \t]*```[ \t]*(?:[a-zA-Z0-9_-]+)?[ \t]*\n?([\s\S]*?)```[ \t]*/g, function(match, codeContent) {
+          return pushCodeBlock(codeContent, '8px 0');
         });
 
         // 2. Escape HTML characters in normal text (do this BEFORE formatting tags)
@@ -2260,7 +2763,7 @@ app.controller('IdeCtrl',
 
         // 3. Inline code (`code`)
         text = text.replace(/`([^`\n]+)`/g, function(match, code) {
-          return '<code style="background: #edf2f7; color: #c0392b; padding: 1px 5px; border-radius: 3px; font-size: 11px; font-family: Consolas, Monaco, monospace; font-weight: 600;">' + code + '</code>';
+          return '<code dir="ltr" style="background: #edf2f7; color: #c0392b; padding: 1px 5px; border-radius: 3px; font-size: 11px; font-family: Consolas, Monaco, monospace; font-weight: 600; unicode-bidi: isolate;">' + code + '</code>';
         });
 
         // 4. Bold + Italic (***text***)
@@ -2278,29 +2781,32 @@ app.controller('IdeCtrl',
         text = text.replace(/^#[ \t]+([^\n]+)/gm, '<div style="margin: 14px 0 6px 0; font-weight: bold; color: #2c3e50; font-size: 14px;">$1</div>');
 
         // 8. Bullet lists (- item, * item, • item)
-        text = text.replace(/^[ \t]*[-*•][ \t]+([^\n]+)/gm, '<div style="margin: 3px 0; padding-left: 14px; text-indent: -10px; line-height: 1.5;"><span style="color: #3498db; font-size: 13px; margin-right: 4px;">•</span>$1</div>');
+        var bulletPad = isRtl ? 'padding-right: 14px;' : 'padding-left: 14px;';
+        var bulletMargin = isRtl ? 'margin-left: 4px;' : 'margin-right: 4px;';
+        text = text.replace(/^[ \t]*[-*•][ \t]+([^\n]+)/gm, '<div style="margin: 3px 0; ' + bulletPad + ' text-indent: -10px; line-height: 1.5;"><span style="color: #3498db; font-size: 13px; ' + bulletMargin + '">•</span>$1</div>');
 
         // 9. Numbered lists (1. item, 2. item)
-        text = text.replace(/^[ \t]*(\d+)\.[ \t]+([^\n]+)/gm, '<div style="margin: 3px 0; padding-left: 16px; text-indent: -14px; line-height: 1.5;"><strong style="color: #2980b9;">$1.</strong> $2</div>');
+        var numPad = isRtl ? 'padding-right: 16px;' : 'padding-left: 16px;';
+        text = text.replace(/^[ \t]*(\d+)\.[ \t]+([^\n]+)/gm, '<div style="margin: 3px 0; ' + numPad + ' text-indent: -14px; line-height: 1.5;"><strong style="color: #2980b9;">$1.</strong> $2</div>');
 
         // 10. Indented code lines (e.g. 4 spaces followed by python statements)
         text = text.replace(/(?:^|\n)[ \t]{4,}(df[^\n]+|print\([^\n]+\)|[a-zA-Z_]\w*\s*=[^\n]+)/g, function(match, codeLine) {
-          return '\n<pre style="background: #2d3436; color: #f5f6fa; padding: 6px 10px; border-radius: 4px; font-size: 11px; overflow-x: auto; margin: 4px 0; font-family: Consolas, Monaco, monospace; border: 1px solid #485460; line-height: 1.4;"><code>' + codeLine.trim() + '</code></pre>';
+          var decoded = codeLine.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+          return '\n' + pushCodeBlock(decoded, '4px 0');
         });
 
-        // 11. Restore all code blocks from placeholders
+        // 11. Clean line breaks BEFORE restoring code blocks so <pre> content is never altered
+        text = text.replace(/<\/div>\n+/g, '</div>');
+        text = text.replace(/\n+<div/g, '<div');
+        text = text.replace(/\n*(:::CODEBLOCK\d+:::)\n*/g, '$1');
+        text = text.replace(/\n\n+/g, '<div style="height: 8px;"></div>');
+        text = text.replace(/\n/g, '<br/>');
+
+        // 12. Restore all code blocks from placeholders cleanly
         var k;
         for (k = 0; k < codeBlocks.length; k++) {
           text = text.split(':::CODEBLOCK' + k + ':::').join(codeBlocks[k]);
         }
-
-        // 12. Clean line breaks
-        text = text.replace(/<\/div>\n+/g, '</div>');
-        text = text.replace(/<\/pre>\n+/g, '</pre>');
-        text = text.replace(/\n+<div/g, '<div');
-        text = text.replace(/\n+<pre/g, '<pre');
-        text = text.replace(/\n\n+/g, '<div style="height: 8px;"></div>');
-        text = text.replace(/\n/g, '<br/>');
 
         return $sce.trustAsHtml(text);
       };
@@ -2457,6 +2963,7 @@ app.controller('IdeCtrl',
       };
 
       $scope.debugStop = function() {
+        stopDebugKeepalive();
         $scope.debugInteractiveState.active = false;
         $scope.debugInteractiveState.paused = false;
         $scope.clearActiveExecutionLine();
@@ -2482,6 +2989,50 @@ app.controller('IdeCtrl',
         });
       };
 
+      var interactiveControlsAttached = false;
+      var setupAceInteractiveControls = function(editor) {
+        if (!editor || interactiveControlsAttached) return;
+        interactiveControlsAttached = true;
+
+        var updateSelectionState = function() {
+          var hasSel = false;
+          try {
+            hasSel = !editor.getSelection().isEmpty();
+          } catch (e) {}
+          if ($scope.interactiveState.hasSelection !== hasSel) {
+            $scope.interactiveState.hasSelection = hasSel;
+            $scope.$applyAsync();
+          }
+        };
+
+        editor.on('changeSelection', updateSelectionState);
+        editor.on('changeSession', updateSelectionState);
+
+        editor.commands.addCommand({
+          name: 'coboRunInteractiveLineOrSelection',
+          bindKey: { win: 'Shift-Enter', mac: 'Shift-Enter' },
+          readOnly: true,
+          isAvailable: function() {
+            return !!($scope.teachingMode && $scope.teachingMode.isInteractive && $scope.isPythonProject());
+          },
+          exec: function() {
+            $scope.runInteractiveSelectionOrLine();
+          }
+        });
+
+        editor.commands.addCommand({
+          name: 'coboRunInteractiveAll',
+          bindKey: { win: 'Ctrl-Shift-Enter', mac: 'Command-Shift-Enter' },
+          readOnly: true,
+          isAvailable: function() {
+            return !!($scope.teachingMode && $scope.teachingMode.isInteractive && $scope.isPythonProject());
+          },
+          exec: function() {
+            $scope.runInteractiveAll();
+          }
+        });
+      };
+
       var handleDebugKeydown = function(e) {
         if (!$scope.debugInteractiveState.active || !$scope.debugInteractiveState.paused) return;
 
@@ -2501,6 +3052,11 @@ app.controller('IdeCtrl',
       };
       window.addEventListener('keydown', handleDebugKeydown);
       $scope.$on('$destroy', function() {
+        stopDebugKeepalive();
+        cancelInteractiveStopFallback();
+        if ($scope.interactiveState && $scope.interactiveState.active) {
+          try { WebsocketSrv.sendData('<<<COBO_INTERACTIVE_QUIT>>>\n'); } catch (e) {}
+        }
         window.removeEventListener('keydown', handleDebugKeydown);
         var dynamicStyle = document.getElementById('cobo-dynamic-presentation-fonts');
         if (dynamicStyle && dynamicStyle.parentNode) {
@@ -2659,6 +3215,212 @@ app.controller('IdeCtrl',
 
 
       /**
+       * Opens modal to upload a .csv or .txt data file to the current project (for Owners and TAs).
+       */
+      $scope.openUploadDataFileModal = function() {
+        if (!$scope.currentRoleIsStaff()) return;
+
+        // Collect all folders in the current project for the target folder selector
+        var allNodes = ProjectFactory.getNodeArray(ProjectFactory.getProject().files);
+        var folders = [];
+        for (var i = 0; i < allNodes.length; i++) {
+          if (allNodes[i].isFolder) {
+            var folderLabel = allNodes[i].path ? (allNodes[i].path + '/' + allNodes[i].filename) : allNodes[i].filename;
+            folders.push({
+              uniqueId: allNodes[i].uniqueId,
+              label: folderLabel
+            });
+          }
+        }
+        folders.sort(function(a, b) {
+          if (a.uniqueId === 0) return -1;
+          if (b.uniqueId === 0) return 1;
+          return a.label.localeCompare(b.label);
+        });
+
+        var defaultParentUId = folders.length > 0 ? folders[0].uniqueId : 0;
+        if ($scope.ace && $scope.ace.currentNodeId !== -1) {
+          var openNode = ProjectFactory.getNode($scope.ace.currentNodeId);
+          if (openNode && typeof openNode.parentUId === 'number' && ProjectFactory.hasNode(openNode.parentUId)) {
+            defaultParentUId = openNode.parentUId;
+          }
+        }
+
+        var uploadModalInstanceCtrl = ['$scope', '$uibModalInstance', '$http', function($modalScope, $uibModalInstance, $http) {
+          $modalScope.availableFolders = folders;
+          $modalScope.maxFileSizeMB = 45;
+          $modalScope.maxFileSizeBytes = 45 * 1024 * 1024;
+          $modalScope.allowedExtensions = ['.csv', '.txt', '.png', '.jpg', '.jpeg'];
+          $modalScope.selectedFile = null;
+          $modalScope.uploading = false;
+          $modalScope.uploadProgress = 0;
+          $modalScope.uploadError = '';
+          $modalScope.clientValidationError = false;
+          $modalScope.uploadOptions = {
+            parentUId: defaultParentUId,
+            overwrite: false
+          };
+
+          // Fetch authoritative upload limits from the server
+          $http.get('/api/projects/' + $routeParams.projectId + '/files/upload/config')
+            .success(function(cfg) {
+              if (cfg && cfg.maxFileSizeMB) {
+                $modalScope.maxFileSizeMB = cfg.maxFileSizeMB;
+                $modalScope.maxFileSizeBytes = cfg.maxFileSizeBytes || (cfg.maxFileSizeMB * 1024 * 1024);
+              }
+              if (cfg && angular.isArray(cfg.allowedExtensions) && cfg.allowedExtensions.length > 0) {
+                $modalScope.allowedExtensions = cfg.allowedExtensions;
+              }
+            });
+
+          $modalScope.formatBytes = function(bytes) {
+            if (!bytes && bytes !== 0) return '';
+            if (bytes < 1024) return bytes + ' B';
+            if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+            return (bytes / (1024 * 1024)).toFixed(2) + ' MB';
+          };
+
+          $modalScope.onFileSelected = function(fileList) {
+            $modalScope.$apply(function() {
+              $modalScope.uploadError = '';
+              $modalScope.clientValidationError = false;
+              $modalScope.uploadProgress = 0;
+
+              if (!fileList || fileList.length === 0) {
+                $modalScope.selectedFile = null;
+                return;
+              }
+
+              var file = fileList[0];
+              $modalScope.selectedFile = file;
+
+              // Client-side extension & filename pre-check
+              var name = file.name || '';
+              var lower = name.toLowerCase();
+              var extAllowed = false;
+              for (var k = 0; k < $modalScope.allowedExtensions.length; k++) {
+                var ext = $modalScope.allowedExtensions[k].toLowerCase();
+                if (lower.length > ext.length && lower.slice(-ext.length) === ext) {
+                  extAllowed = true;
+                  break;
+                }
+              }
+
+              if (!extAllowed) {
+                $modalScope.uploadError = 'Only ' + $modalScope.allowedExtensions.join(', ') + ' files are allowed.';
+                $modalScope.clientValidationError = true;
+                return;
+              }
+
+              if (!/^[0-9a-zA-Z\-_\.]+$/.test(name) || name.charAt(0) === '.' || name.indexOf('..') !== -1) {
+                $modalScope.uploadError = "Invalid filename. Use only letters (a-Z), digits (0-9), '.', '-', and '_'.";
+                $modalScope.clientValidationError = true;
+                return;
+              }
+
+              if (file.size > $modalScope.maxFileSizeBytes) {
+                $modalScope.uploadError = 'File exceeds the maximum allowed size of ' + $modalScope.maxFileSizeMB + ' MB.';
+                $modalScope.clientValidationError = true;
+                return;
+              }
+            });
+          };
+
+          $modalScope.ok = function() {
+            if ($modalScope.uploading || !$modalScope.selectedFile || $modalScope.clientValidationError) {
+              return;
+            }
+
+            $modalScope.uploading = true;
+            $modalScope.uploadProgress = 0;
+            $modalScope.uploadError = '';
+
+            var formData = new FormData();
+            formData.append('parentUId', String($modalScope.uploadOptions.parentUId));
+            formData.append('overwrite', $modalScope.uploadOptions.overwrite ? 'true' : 'false');
+            formData.append('file', $modalScope.selectedFile, $modalScope.selectedFile.name);
+
+            var xhr = new XMLHttpRequest();
+            xhr.open('POST', '/api/projects/' + $routeParams.projectId + '/files/upload', true);
+
+            if (xhr.upload) {
+              xhr.upload.onprogress = function(evt) {
+                if (evt.lengthComputable) {
+                  var pct = Math.min(99, Math.round((evt.loaded / evt.total) * 100));
+                  $modalScope.$apply(function() {
+                    $modalScope.uploadProgress = pct;
+                  });
+                }
+              };
+            }
+
+            xhr.onreadystatechange = function() {
+              if (xhr.readyState !== 4) return;
+              $modalScope.$apply(function() {
+                $modalScope.uploading = false;
+                var parsed = null;
+                try {
+                  parsed = JSON.parse(xhr.responseText);
+                } catch (e) {}
+
+                if (xhr.status >= 200 && xhr.status < 300 && parsed && parsed.file) {
+                  $modalScope.uploadProgress = 100;
+                  $uibModalInstance.close(parsed);
+                } else {
+                  $modalScope.uploadError = (parsed && parsed.message)
+                    ? parsed.message
+                    : ('Upload failed (HTTP ' + xhr.status + ').');
+                }
+              });
+            };
+
+            xhr.onerror = function() {
+              $modalScope.$apply(function() {
+                $modalScope.uploading = false;
+                $modalScope.uploadError = 'Network error while uploading file.';
+              });
+            };
+
+            xhr.send(formData);
+          };
+
+          $modalScope.cancel = function() {
+            if (!$modalScope.uploading) {
+              $uibModalInstance.dismiss('cancel');
+            }
+          };
+        }];
+
+        var modalInstance = $uibModal.open({
+          templateUrl: 'UploadDataFileModalContent.html',
+          controller: uploadModalInstanceCtrl
+        });
+
+        modalInstance.result.then(function(res) {
+          if (res && res.file) {
+            var syncedNode = ProjectFactory.upsertUploadedFile(res.file, res.lastUId);
+            if (syncedNode) {
+              // If the overwritten file is currently open in Ace, refresh it immediately
+              if ($scope.ace && $scope.ace.currentNodeId === syncedNode.uniqueId) {
+                var displayReq = IdeMsgService.msgDisplayFileRequest(syncedNode.uniqueId, true);
+                $rootScope.$broadcast(displayReq.msg, displayReq.data);
+              } else {
+                var openReq = IdeMsgService.msgDisplayFileRequest(syncedNode.uniqueId, false);
+                $rootScope.$broadcast(openReq.msg, openReq.data);
+              }
+              var uploadedBytes = (typeof res.byteLength === 'number')
+                ? res.byteLength
+                : (isBinaryImageDataUri(syncedNode.content)
+                  ? estimateDataUriDecodedBytes(syncedNode.content)
+                  : (syncedNode.content ? syncedNode.content.length : 0));
+              setOutput('Uploaded file "' + syncedNode.filename + '" (' + formatBinarySize(uploadedBytes) + ').', false);
+            }
+          }
+        });
+      };
+
+
+      /**
        * Function that broadcasts messages when an element in the NavBar is clicked by the user.
        * @param {string} aClickId the clickId that tells the code which element the user clicked
        */
@@ -2674,6 +3436,9 @@ app.controller('IdeCtrl',
           case ('add_folder'):
             var req = IdeMsgService.msgNewNodeRequest('folder');
             $rootScope.$broadcast(req.msg, req.data);
+            break;
+          case ('upload_data_file'):
+            $scope.openUploadDataFileModal();
             break;
           case ('rename_node'):
             var req = IdeMsgService.msgRenameNodeRequest();
@@ -2777,6 +3542,9 @@ app.controller('IdeCtrl',
           case ('toggle_presentation_mode'):
             $scope.togglePresentationMode();
             break;
+          case ('toggle_interactive_mode'):
+            $scope.toggleInteractiveMode();
+            break;
           case ('toggle_student_preview'):
             $scope.togglePreviewStudent();
             break;
@@ -2793,26 +3561,72 @@ app.controller('IdeCtrl',
        */
       $scope.$on(IdeMsgService.msgDisplayFileRequest().msg, function (aEvent, aMsgData) {
 
-        if ($scope.ace.currentNodeId !== -1) {
-          // if the value is !== -1, then some tab is already open
-          // thus, we need to store the session related the current tab before loading the session for the requested tab
-          ProjectFactory.getNode($scope.ace.currentNodeId).session = $scope.ace.editor.getSession();
+        var LARGE_FILE_THRESHOLD = 500 * 1024; // 500 KB
+        var LARGE_FILE_PREVIEW_CHARS = 200 * 1024; // 200 KB preview in Ace
+        var targetNode = ProjectFactory.getNode(aMsgData.nodeId);
 
-          // update the content
-          ProjectFactory.getNode($scope.ace.currentNodeId).content = $scope.ace.editor.getSession().getValue();
+        if ($scope.ace.currentNodeId !== -1) {
+          var prevNode = ProjectFactory.getNode($scope.ace.currentNodeId);
+          // Do not clobber a freshly overwritten/reloaded node whose session was intentionally cleared
+          var isReloadingCurrentNode = ($scope.ace.currentNodeId === aMsgData.nodeId && targetNode && !targetNode.session);
+          if (prevNode && !isReloadingCurrentNode && !prevNode.isImagePreview) {
+            prevNode.session = $scope.ace.editor.getSession();
+            if (!prevNode.isLargePreview) {
+              prevNode.content = $scope.ace.editor.getSession().getValue();
+            }
+          }
         }
 
+        if (!targetNode) {
+          return;
+        }
+
+        // Binary image preview mode (.png, .jpg, .jpeg)
+        if (isBinaryImageFilename(targetNode.filename) || isBinaryImageDataUri(targetNode.content)) {
+          targetNode.isImagePreview = true;
+          targetNode.isLargePreview = false;
+
+          var hasDataUri = isBinaryImageDataUri(targetNode.content);
+          var extLower = (targetNode.filename || '').split('.').pop().toLowerCase();
+          var formatLabel = (extLower === 'png' || (hasDataUri && targetNode.content.indexOf('image/png') !== -1)) ? 'PNG' : 'JPEG';
+
+          $scope.imagePreview.isVisible = true;
+          $scope.imagePreview.filename = targetNode.filename;
+          $scope.imagePreview.formatLabel = formatLabel;
+          $scope.imagePreview.isEmpty = !hasDataUri;
+          $scope.imagePreview.src = hasDataUri ? targetNode.content : '';
+          $scope.imagePreview.sizeLabel = hasDataUri ? formatBinarySize(estimateDataUriDecodedBytes(targetNode.content)) : '';
+          $scope.ace.currentNodeId = aMsgData.nodeId;
+          return;
+        }
+
+        var wasImagePreview = !!$scope.imagePreview.isVisible;
+        $scope.imagePreview.isVisible = false;
+        $scope.imagePreview.src = '';
+        targetNode.isImagePreview = false;
 
         // restore the session (if one had been persisted before)
-        if (ProjectFactory.getNode(aMsgData.nodeId).session !== undefined && ProjectFactory.getNode(aMsgData.nodeId).session !== null) {
-          $scope.ace.editor.setSession(ProjectFactory.getNode(aMsgData.nodeId).session);
+        if (targetNode && targetNode.session !== undefined && targetNode.session !== null) {
+          $scope.ace.editor.setSession(targetNode.session);
+          if (typeof $scope.ace.editor.setReadOnly === 'function') {
+            $scope.ace.editor.setReadOnly(!!(targetNode.isLargePreview || ($scope.teachingMode && $scope.teachingMode.isReadOnly)));
+          }
         }
         else {
           // get the file
-          var lNode = ProjectFactory.getNode(aMsgData.nodeId);
+          var lNode = targetNode;
 
-          // get the content of the node
-          var lFileContent = lNode.content;
+          // get the content of the node (use a read-only truncated preview for very large files)
+          var lFileContent = lNode.content || '';
+          if (lFileContent.length > LARGE_FILE_THRESHOLD) {
+            lNode.isLargePreview = true;
+            var sizeMB = (lFileContent.length / (1024 * 1024)).toFixed(2);
+            lFileContent = lFileContent.slice(0, LARGE_FILE_PREVIEW_CHARS) +
+              '\n\n--- [Preview truncated: showing first 200 KB of ' + sizeMB +
+              ' MB. Read-only in editor; the full file is saved and available when running code.] ---\n';
+          } else {
+            lNode.isLargePreview = false;
+          }
 
           // the mode that should be used in this session
           var lAceMode = 'ace/mode/text';
@@ -2860,6 +3674,9 @@ app.controller('IdeCtrl',
 
           // create a new session, set the context and the mode
           $scope.ace.editor.setSession(ace.createEditSession(lFileContent, lAceMode));
+          if (typeof $scope.ace.editor.setReadOnly === 'function') {
+            $scope.ace.editor.setReadOnly(!!(lNode.isLargePreview || ($scope.teachingMode && $scope.teachingMode.isReadOnly)));
+          }
 
           // set the aceKeyboardHandler to the default 'ace'
           aceKeyboardHandler= $scope.ace.editor.getKeyboardHandler()
@@ -2929,8 +3746,7 @@ app.controller('IdeCtrl',
           $scope.ace.editor.setReadOnly(true);
         }
         else {
-          // otherwise the user is allowed to edit the file
-          $scope.ace.editor.setReadOnly(false);
+          $scope.ace.editor.setReadOnly(!!((targetNode && targetNode.isLargePreview) || ($scope.teachingMode && $scope.teachingMode.isReadOnly)));
         }
 
 
@@ -2939,7 +3755,16 @@ app.controller('IdeCtrl',
 
 
         // set the focus on the editor so user can start typing right away
-        $scope.ace.editor.focus();
+        if (wasImagePreview) {
+          $timeout(function() {
+            if ($scope.ace && $scope.ace.editor) {
+              $scope.ace.editor.resize();
+              $scope.ace.editor.focus();
+            }
+          });
+        } else {
+          $scope.ace.editor.focus();
+        }
       });
 
 
@@ -3233,6 +4058,9 @@ app.controller('IdeCtrl',
         }
         else {
           $scope.ace.isVisible = false;
+          $scope.imagePreview.isVisible = false;
+          $scope.imagePreview.src = '';
+          $scope.ace.currentNodeId = -1;
         }
       });
 
@@ -3361,6 +4189,24 @@ app.controller('IdeCtrl',
        * @param {string} aElementIdToSetFocus a DOM element id; the element wit that id will get focus after the sending
        */
       $scope.sendUserInputClick = function(aUserInput, aElementIdToSetFocus) {
+        if ($scope.teachingMode && $scope.teachingMode.isInteractive) {
+          if ($scope.interactiveState.active && $scope.interactiveState.busy) {
+            WebsocketSrv.sendData((aUserInput || '') + '\n');
+          } else if (aUserInput && aUserInput.trim().length > 0) {
+            dispatchInteractiveCommand({ action: 'repl', code: aUserInput });
+          }
+          $scope.userInputData = '';
+          var replInputEl = document.getElementById(aElementIdToSetFocus);
+          if (replInputEl) {
+            var replScope = angular.element(replInputEl).scope();
+            if (replScope && typeof replScope.userInputData !== 'undefined') {
+              replScope.userInputData = '';
+            }
+            replInputEl.focus();
+          }
+          return;
+        }
+
         // append a newline to the userInput. Otherwise, the users program won't continue execution but
         // wait for the user to hit the enter key
 

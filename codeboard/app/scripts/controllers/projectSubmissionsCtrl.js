@@ -17,6 +17,7 @@ angular.module('codeboardApp')
 
       $scope.usernameFilter = undefined;
       $scope.projectId = $routeParams.projectId;
+      $scope.exportCsvUrl = '/api/projects/' + $scope.projectId + '/submissions/export';
 
       $scope.submissionData = [];
 

@@ -98,6 +98,10 @@ module.exports = function(app) {
   // clone a project (strictly for project owners and TAs)
   app.post('/api/projects/:projectId/clone', mw.isValidProjectId, mw.isAuth, mw.isOwnerOrTa, projectCtrl.cloneProject);
 
+  // upload CSV/TXT data files to a project (strictly for project owners and TAs)
+  app.get('/api/projects/:projectId/files/upload/config', mw.isValidProjectId, mw.isAuth, mw.isOwnerOrTa, uploadCtrl.getProjectUploadConfig);
+  app.post('/api/projects/:projectId/files/upload', mw.isValidProjectId, mw.isAuth, mw.isOwnerOrTa, uploadCtrl.uploadProjectDataFile);
+
   // run operations on a project (e.g. compile, run, test); Note: the follow-up routes don't do redundant checks for isValidProject
   app.post('/api/projects/:projectId', mw.isValidProjectId, mw.isAuthElseNextRoute, mw.isOwnerOrTaElseNextRoute, projectCtrl.runActionOnProject);
   app.post('/api/projects/:projectId', mw.isAuthElseNextRoute, mw.isUserElseNextRoute, projectCtrl.runLimitedActionOnProject);
@@ -115,13 +119,15 @@ module.exports = function(app) {
 
   /** Routes  used when an LTI Tool Consumer wants a access a project */
 
-  // route where the Tool Consumer posts the basic LTI data
+  // route where the Tool Consumer posts the basic LTI data (and handle accidental GET cleanly)
+  app.get('/lti/projects/:projectId', mw.isValidProjectId, projectCtrl.handleLtiGetRequest);
   app.post('/lti/projects/:projectId', mw.isValidProjectId, projectCtrl.initLtiSession);
 
 
   /** Route to handle submissions */
 
   app.get('/api/projects/:projectId/submissions', mw.isValidProjectId, mw.isAuth, mw.isOwnerOrTa, projectCtrl.getAllSubmissions);
+  app.get('/api/projects/:projectId/submissions/export', mw.isValidProjectId, mw.isAuth, mw.isOwnerOrTa, projectCtrl.exportSubmissionsCsv);
   // handle a new submission of a student solution (requires project access rights)
   app.post('/api/projects/:projectId/submissions', mw.isValidProjectId, mw.isAuthElseNextRoute, mw.isOwnerOrTaElseNextRoute, projectCtrl.createSubmission);
   app.post('/api/projects/:projectId/submissions', mw.isAuthElseNextRoute, mw.isUserElseNextRoute, projectCtrl.createSubmission);

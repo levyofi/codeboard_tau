@@ -60,6 +60,10 @@ var isValidProjectId = function(req, res, next) {
         logSrv.addPageLog(logSrv.events.openNonExistingProjectEvent(req));
         res.send(404);
       }
+    })
+    .catch(function(err) {
+      console.error('Error in isValidProjectId:', err);
+      res.send(500);
     });
 };
 

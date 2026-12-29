@@ -87,6 +87,6 @@ module.exports = {
   env: 'production',
   getVMCompilationConfig: getVMCompilationConfig,
   getVMRunConfig: getVMRunConfig,
-  mantraPath: '/tmp/projects/',
+  mantraPath: process.env.KALI_PATH ? (process.env.KALI_PATH.replace(/\/+$/, '') + '/') : '/tmp/projects/',
   removeFolders: true
 };

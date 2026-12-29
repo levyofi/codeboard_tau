@@ -642,5 +642,212 @@
   font-size: 11px !important;
 }
 
+/* AI Tutor Hebrew RTL alignment with LTR isolation for Python code */
+.ai-text-rtl {
+  direction: rtl;
+  text-align: right;
+}
+
+.ai-text-rtl pre {
+  direction: ltr;
+  text-align: left;
+  text-indent: 0;
+  unicode-bidi: isolate;
+}
+
+.ai-text-rtl code {
+  direction: ltr;
+  unicode-bidi: isolate;
+  text-indent: 0;
+}
+
+.ai-text-rtl pre code {
+  display: block;
+  padding: 0;
+  margin: 0;
+  white-space: pre;
+  text-indent: 0;
+  unicode-bidi: normal;
+}
+
+.ai-chat-role {
+  display: inline-block;
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+.ai-text-rtl .ai-chat-role {
+  margin-left: 4px;
+}
+
+/* ==========================================================================
+   Interactive Python Mode (REPL & Line-by-Line Execution) Styles
+   ========================================================================== */
+
+.cobo-repl-banner {
+  background: #eef6fc;
+  border: 1px solid #cce3f5;
+  border-radius: 3px;
+  color: #245269;
+  padding: 5px 8px;
+  margin-bottom: 6px;
+  font-family: sans-serif;
+  font-size: 0.92em;
+  white-space: normal;
+}
+
+.cobo-repl-banner-warn {
+  background: #fdf3e7;
+  border-color: #f5d3a8;
+  color: #8a5300;
+}
+
+.cobo-repl-cmd {
+  color: #1b4f72;
+  background: #f4f8fb;
+  border-left: 3px solid #3498db;
+  padding: 2px 7px;
+  margin: 5px 0 2px 0;
+  font-family: monospace;
+  white-space: pre-wrap;
+}
+
+.cobo-repl-prompt {
+  color: #2980b9;
+  font-weight: bold;
+  user-select: none;
+}
+
+.cobo-repl-html {
+  white-space: normal;
+  margin: 3px 0 7px 0;
+  overflow-x: auto;
+}
+
+.cobo-repl-html table.cobo-df-table {
+  width: auto;
+  max-width: 100%;
+  margin-bottom: 3px !important;
+}
+
+.cobo-repl-html p,
+.cobo-repl-df-dim {
+  margin: 2px 0 0 0;
+  font-size: 0.88em;
+  color: #666;
+  font-family: monospace;
+}
+
+.cobo-repl-result {
+  color: #2c3e50;
+}
+
+.cobo-repl-error {
+  color: #c0392b;
+}
+
+.cobo-repl-note {
+  color: #7f8c8d;
+  font-style: italic;
+}
+
+.cobo-interactive-executed-line {
+  background-color: rgba(46, 204, 113, 0.16) !important;
+  position: absolute !important;
+  z-index: 15 !important;
+  border-left: 2px solid rgba(39, 174, 96, 0.85) !important;
+}
+
+/* Binary Image Preview Pane */
+.cobo-image-preview-pane {
+  position: absolute;
+  top: 39px;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  background-color: #f8f9fa;
+  border-top: 1px solid #9f9f9f;
+  overflow: hidden;
+}
+
+.cobo-image-preview-header {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 14px;
+  background-color: #f1f3f5;
+  border-bottom: 1px solid #dcdcdc;
+  font-size: 12px;
+  color: #495057;
+}
+
+.cobo-image-preview-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  color: #212529;
+}
+
+.cobo-image-preview-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: #6c757d;
+}
+
+.cobo-image-preview-body {
+  flex: 1 1 auto;
+  overflow: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.cobo-image-preview-canvas {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  border-radius: 4px;
+  border: 1px solid #d0d7de;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+  background-color: #ffffff;
+  background-image:
+    linear-gradient(45deg, #efefef 25%, transparent 25%),
+    linear-gradient(-45deg, #efefef 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #efefef 75%),
+    linear-gradient(-45deg, transparent 75%, #efefef 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+  max-width: 100%;
+  max-height: 100%;
+}
+
+.cobo-image-preview-img {
+  display: block;
+  max-width: 100%;
+  max-height: calc(100vh - 260px);
+  width: auto;
+  height: auto;
+  object-fit: contain;
+}
+
+.cobo-image-preview-empty {
+  text-align: center;
+  color: #6c757d;
+  background: #ffffff;
+  border: 1px dashed #ced4da;
+  border-radius: 4px;
+  padding: 24px 32px;
+  max-width: 440px;
+}
 
 

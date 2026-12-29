@@ -10,7 +10,8 @@ var fs = require('fs'),
   path = require('path'),
   child_process = require('child_process'),
   Promise = require('bluebird'),
-  db = require('../models');
+  db = require('../models'),
+  fileValidationSrv = require('./fileValidationSrv.js');
 
 /**
  * Helper to remove directory recursively.
@@ -254,10 +255,16 @@ var buildFileRecords = function(rootDir) {
         traverse(entryPathOnDisk, entryUId, relPath + '/' + entryName);
       } else {
         var content = '';
-        try {
-          content = fs.readFileSync(entryPathOnDisk, 'utf8');
-        } catch (e) {
-          content = fs.readFileSync(entryPathOnDisk).toString('binary');
+        if (fileValidationSrv.isBinaryImageExtension(entryName)) {
+          var rawBuf = fs.readFileSync(entryPathOnDisk);
+          var ext = path.extname(entryName).toLowerCase();
+          content = fileValidationSrv.encodeBinaryImageContent(ext, rawBuf);
+        } else {
+          try {
+            content = fs.readFileSync(entryPathOnDisk, 'utf8');
+          } catch (e) {
+            content = fs.readFileSync(entryPathOnDisk).toString('binary');
+          }
         }
 
         fileRecords.push({

@@ -9,6 +9,22 @@ var mantraConfig = require('./config/config.js'),
   mkdirp = require('mkdirp'),
   Promise = require('bluebird'),
   rimraf = require('rimraf');
+var IMAGE_EXT_REGEX = /\.(png|jpe?g)$/i;
+var IMAGE_DATA_URI_REGEX = /^data:image\/(png|jpeg);base64,([A-Za-z0-9+/=]+)$/;
+
+/**
+ * Decodes base64 Data URI content back to a raw Buffer for supported binary image files.
+ */
+function getWritableFileContent(filename, content) {
+  if (typeof content === 'string' && filename && IMAGE_EXT_REGEX.test(filename)) {
+    var match = IMAGE_DATA_URI_REGEX.exec(content);
+    if (match) {
+      return Buffer.from(match[2], 'base64');
+    }
+  }
+  return content;
+}
+
 /**
  * Copies the files in the array files and store them in dstPath
  * @files: files array with files[i].filename and files[i].content
@@ -22,7 +38,7 @@ exports.copyFiles = function (files, dstPath) {
       // create a new promise for the creation of the file
       var x = new Promise(function (resolve, reject) {
         var name = files[i].filename;
-        var content = files[i].content;
+        var content = getWritableFileContent(name, files[i].content);
         var filePath = dstPath + '/' + name;
         var dirName = path.dirname(filePath);
         fs.exists(dirName, function (exists) {
@@ -34,8 +50,7 @@ exports.copyFiles = function (files, dstPath) {
               resolve(); // resolve the promise
             }
             else {
-              // console.log('ERROR writing the file' + filePath);
-              // console.log('Trace ' + e);
+              reject(error);
             }
           });
         });

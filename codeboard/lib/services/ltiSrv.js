@@ -102,8 +102,8 @@ var submitGradeToLtiToolConsumer = function(projectId, ltiSessionId, ltiUser, lt
     .find(projectId)
     .then(function(prj) {
 
-      // we have the project and verify that LTI submissions is acutally enabled
-      if(prj !== null && !prj.isLtiAllowed) {
+      // we have the project and verify that LTI submissions is actually enabled
+      if(!prj || !prj.isLtiAllowed) {
         return Promise.reject('Invalid project or project has no LTI support enabled.');
       }
 

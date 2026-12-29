@@ -17,8 +17,8 @@ var express = require('express'),
 
 
 var app = express();
-app.use(bodyParser.json({limit: '50mb'}));
-app.use(bodyParser.urlencoded({limit: '50mb', extended: true}));
+app.use(bodyParser.json({limit: '250mb'}));
+app.use(bodyParser.urlencoded({limit: '250mb', extended: true}));
 
 
 var javaCtrl = require('./testingRunnerJava.js'),

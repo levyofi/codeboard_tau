@@ -24,6 +24,7 @@ var db = require('../models'),
   testingSrv = require('../services/testingSrv.js'),
   toolSrv = require('../services/toolSrv.js'),
   logSrv = require('../services/logSrv.js'),
+  config = require('../config/config.js'),
   fs = require('fs'),
   path = require('path');
 
@@ -295,7 +296,7 @@ var getFullProject = function (req, res) {
 
         // set the role of the user (owner or ta)
         var username = req.user ? req.user.username : null;
-        return projectSrv.isProjectOwner(prj.id, username)
+        return projectSrv.isProjectOwner(projectId, username)
           .then(function(isOwner) {
             prj.dataValues.userRole = isOwner ? 'owner' : 'ta';
             res.json(200, prj);
@@ -307,6 +308,10 @@ var getFullProject = function (req, res) {
           });
       }
 
+    })
+    .catch(function(err) {
+      console.error('Error in getFullProject:', err);
+      res.json(500, {msg: 'Error loading project.'});
     });
 };
 
@@ -349,6 +354,10 @@ var getLimitedProject = function (req, res) {
         prj[0].dataValues.userRole = 'user';
         res.json(200, prj[0]);
       }
+    })
+    .catch(function(err) {
+      console.error('Error in getLimitedProject:', err);
+      res.json(500, {msg: 'Error loading project.'});
     });
 };
 
@@ -754,16 +763,16 @@ var runLimitedActionOnProgram = function (req, res) {
 
         // combine the files send by the user with any hidden files
         req.body.files = projectSrv.getCombinedFiles(hiddenFileSet, req.body.files);
-        _runActionOnProject(req, res);
+        _runActionOnProject(req, res, false);
       });
   }
   else {
-    _runActionOnProject(req, res);
+    _runActionOnProject(req, res, false);
   }
 };
 
 
-var _injectDebugWatch = function(data) {
+var _injectDebugWatch = function(data, isStaffAction) {
   if (!data.files || !Array.isArray(data.files)) {
     data.files = [];
   }
@@ -823,8 +832,10 @@ var _injectDebugWatch = function(data) {
   // Record original target
   configObj.TargetFileForRunning = origMain;
 
-  var isInteractive = !!data.debugInteractive;
-  var runnerScriptName = isInteractive ? 'cobo_debug.py' : 'cobo_watch.py';
+  var isInteractiveRepl = Boolean(isStaffAction && data.interactiveRepl);
+  delete data.interactiveRepl;
+  var isInteractive = !isInteractiveRepl && !!data.debugInteractive;
+  var runnerScriptName = isInteractiveRepl ? 'cobo_interactive.py' : (isInteractive ? 'cobo_debug.py' : 'cobo_watch.py');
 
   if (isInteractive) {
     configObj.DebugInteractive = true;
@@ -862,7 +873,7 @@ var _injectDebugWatch = function(data) {
     content: JSON.stringify(configObj, null, 2)
   });
 
-  // 3. Inject runner script (cobo_debug.py or cobo_watch.py)
+  // 3. Inject runner script (cobo_interactive.py, cobo_debug.py, or cobo_watch.py)
   var runnerCode = '';
   try {
     runnerCode = fs.readFileSync(path.join(__dirname, '../resources/' + runnerScriptName), 'utf8');
@@ -888,6 +899,29 @@ var _injectDebugWatch = function(data) {
 };
 
 /**
+ * Applies the extended lecture session timeout only when an authorized staff user
+ * starts an interactive Python debug session in Lecture Mode or a staff Interactive REPL session.
+ * Always strips client-supplied timeout overrides.
+ */
+var _applyLectureDebugTimeout = function(data, isStaffAction) {
+  if (!data || typeof data !== 'object') {
+    return;
+  }
+  var isLectureDebugRequested = Boolean(isStaffAction && data.lectureMode && data.debugInteractive);
+  var isInteractiveReplRequested = Boolean(isStaffAction && data.interactiveRepl);
+  delete data.sessionTimeout;
+  delete data.lectureMode;
+  if (!isStaffAction) {
+    delete data.interactiveRepl;
+  }
+
+  if ((isLectureDebugRequested || isInteractiveReplRequested) && data.action === 'compile' && (data.language === 'Python' || data.language === 'Python-UnitTest')) {
+    data.sessionTimeout = (config.mantra && config.mantra.lectureDebugSessionTimeoutSeconds) || 7200;
+  }
+};
+
+
+/**
  * Executes an action (e.g. 'compile', 'run') on a project.
  * @param req request containing the files, the action etc.
  * @param res response that will be returned to the caller
@@ -899,13 +933,13 @@ var runActionOnProject = function (req, res) {
       .getAllHiddenFilesOfProject(projectId, false)
       .then(function (hiddenFileSet) {
         req.body.files = projectSrv.getCombinedFiles(hiddenFileSet, req.body.files, true);
-        _runActionOnProject(req, res);
+        _runActionOnProject(req, res, true);
       })
       .catch(function(err) {
-        _runActionOnProject(req, res);
+        _runActionOnProject(req, res, true);
       });
   } else {
-    _runActionOnProject(req, res);
+    _runActionOnProject(req, res, true);
   }
 };
 
@@ -914,8 +948,9 @@ var runActionOnProject = function (req, res) {
  * classDescendants, classAncestors, classClients, classSuppliers, and featureCallers.
  * @param req req.body.action: action to perform
  * @param res
+ * @param {boolean} [isStaffAction=false] whether the route verified owner/TA authorization
  */
-var _runActionOnProject = function (req, res) {
+var _runActionOnProject = function (req, res, isStaffAction) {
 
   // the payload of the request
   var data = req.body;
@@ -923,10 +958,12 @@ var _runActionOnProject = function (req, res) {
   // the actions that should be performed
   var action = data.action;
 
-  // inject cobo_watch or cobo_debug for Python (both regular run and debug sessions)
+  _applyLectureDebugTimeout(data, isStaffAction);
+
+  // inject cobo_interactive, cobo_watch, or cobo_debug for Python
   if (action === 'compile' && (data.language === 'Python' || data.language === 'Python-UnitTest')) {
     delete data.id; // force fresh run so watch variables and output are always cleanly captured
-    _injectDebugWatch(data);
+    _injectDebugWatch(data, isStaffAction);
   }
 
   // start the logs-timer to measure how long the request takes
@@ -1135,7 +1172,7 @@ var initLtiSession = function (req, res) {
     .then(function (prj) {
 
       // check if lti is enabled for this project and if the caller is authorized by knowing the key and secret
-      if (!prj.isLtiAllowed || !isRequestAuthorized(req, prj.ltiSecret)) {
+      if (!prj || !prj.isLtiAllowed || !isRequestAuthorized(req, prj.ltiSecret)) {
         // the caller is not an authorized LTI tool consumer
         return Promise.reject({statusCode: 401, msg: 'The project does not allow access via LTI or the provided key/secret combination is wrong.'});
       }
@@ -1186,9 +1223,13 @@ var initLtiSession = function (req, res) {
       // LTI allows the tool consumer, e.g. edX, to send custom parameters as part of the initial
       // LTI request. Those custom parameters are part of the req.body and are prefixed with "custom_".
       // All LTI custom parameters will start with the keyword "custom_" so we look for those.
+      var reservedParams = { ltiSessionId: true, ltiUserId: true, ltiNonce: true };
       for (var propertyInReqBody in req.body) {
         if (propertyInReqBody && propertyInReqBody.substr(0, 7) === 'custom_') {
           var paramKey = propertyInReqBody.substr(7);
+          if (!paramKey || reservedParams[paramKey]) {
+            continue;
+          }
           var paramVal = req.body[propertyInReqBody];
           if (typeof paramVal === 'object') {
             paramVal = JSON.stringify(paramVal);
@@ -1217,13 +1258,36 @@ var initLtiSession = function (req, res) {
       if(err && err.statusCode === 401) {
         res.status(401).json({msg: 'You are not authorized to access this page. Please check that this project allows for LTI access and that key/secret are correct.'});
       }
-      else if (err && err.statusCode === 500) {
+      else {
         res.status(500).json({msg: 'Error while creating an LTI session. Please try again. If the error persists, please contact support.'});
       }
-      else {
-        res.status(520).json({msg: 'An unknown error occurred. Please try again. If the error persists, please contact support.'});
-      }
     });
+};
+
+
+/**
+ * Handles GET requests to /lti/projects/:projectId instead of falling through to Angular's 404 page.
+ * Redirects if valid LTI session query params are already present; otherwise returns 405 Method Not Allowed.
+ */
+var handleLtiGetRequest = function (req, res) {
+  var projectId = req.params.projectId;
+  if (req.query && req.query.ltiSessionId && req.query.ltiUserId && req.query.ltiNonce) {
+    var parsedQuery = require('url').parse(req.originalUrl).query;
+    return res.redirect('/projects/' + encodeURIComponent(projectId) + (parsedQuery ? ('?' + parsedQuery) : ''));
+  }
+
+  res.setHeader('Allow', 'POST');
+  if (req.accepts('html')) {
+    return res.status(405).send(
+      '<!doctype html><html><head><meta charset="utf-8"><title>LTI Launch Required</title></head>' +
+      '<body style="font-family: sans-serif; padding: 32px; color: #333;">' +
+      '<h2>LTI Launch Required</h2>' +
+      '<p>This exercise must be opened from your course platform (e.g., Campus IL) via LTI POST launch.</p>' +
+      '<p>Please return to the course page and reload the unit.</p>' +
+      '</body></html>'
+    );
+  }
+  return res.status(405).json({msg: 'This LTI endpoint requires a POST launch from an LTI Tool Consumer.'});
 };
 
 
@@ -1683,6 +1747,29 @@ var getAllSubmissions = function(req, res) {
 };
 
 
+/**
+ * Exports all submissions for a given projectId as a CSV file.
+ * Assumes: a valid :projectId and owner/TA authorization.
+ */
+var exportSubmissionsCsv = function(req, res) {
+  var projectId = req.params.projectId;
+  var proto = req.headers['x-forwarded-proto'] || req.protocol || 'https';
+  var host = req.get('host');
+  var baseUrl = host ? (proto + '://' + host) : 'https://codeboard.lifetau.cc';
+
+  submissionSrv.exportSubmissionsCsvForProject(projectId, baseUrl)
+    .then(function(csv) {
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', 'attachment; filename="project_' + projectId + '_submissions.csv"');
+      res.send(200, csv);
+    })
+    .catch(function(err) {
+      console.error('[projectCtrl.exportSubmissionsCsv] Error:', err);
+      res.json(500, {msg: 'Error while exporting submission data.'});
+    });
+};
+
+
 var getSubmission = function (req, res) {
 
   var submissionId = req.params.submissionId;
@@ -1861,11 +1948,15 @@ module.exports = {
   getUserProjects: getUserProjects,
   runLimitedActionOnProject: runLimitedActionOnProgram,
   runActionOnProject: runActionOnProject,
+  _applyLectureDebugTimeout: _applyLectureDebugTimeout,
+  _injectDebugWatch: _injectDebugWatch,
   startContainer: startContainer,
   stopContainer: stopContainer,
   initLtiSession: initLtiSession,
+  handleLtiGetRequest: handleLtiGetRequest,
   createSubmission: createSubmission,
   getAllSubmissions: getAllSubmissions,
+  exportSubmissionsCsv: exportSubmissionsCsv,
   getSubmission: getSubmission,
   getAllUserProjectsForProject: getAllUserProjectsForProject,
   getUserProjectForProject: getUserProjectForProject

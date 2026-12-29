@@ -171,55 +171,55 @@ app.config(['$routeProvider', '$locationProvider', function ($routeProvider, $lo
 
             var deferred = $q.defer();
             var _ltiData = {};
+            var params = $route.current.params;
             // try to extract the different lti parameter
-            if ($route.current.params.ltiSessionId)
-              _ltiData.ltiSessionId = $route.current.params.ltiSessionId;
-            if($route.current.params.ltiUserId)
-              _ltiData.ltiUserId = $route.current.params.ltiUserId;
-            if($route.current.params.ltiNonce)
-              _ltiData.ltiNonce = $route.current.params.ltiNonce;
+            if (params.ltiSessionId !== undefined && params.ltiSessionId !== '')
+              _ltiData.ltiSessionId = params.ltiSessionId;
+            if (params.ltiUserId !== undefined && params.ltiUserId !== '')
+              _ltiData.ltiUserId = params.ltiUserId;
+            if (params.ltiNonce !== undefined && params.ltiNonce !== '')
+              _ltiData.ltiNonce = params.ltiNonce;
 
             deferred.resolve(_ltiData);
             return deferred.promise;
           }],
-          projectData: ['$route', 'ProjectRes', function($route, ProjectRes) {
+          projectData: ['$route', '$q', '$timeout', 'ProjectRes', function($route, $q, $timeout, ProjectRes) {
 
             // usually we just request a project on '/api/projects/:projectId'
             // however, if the user belongs to an LTI session, we need to send the LTI data as part of the get-request
             // this way, the server will determine if the user is allowed to access a (private) project because of LTI overwrite
 
-            // returns an array with lti parameters
-            var getLtiParameter = function() {
-              var result = [];
-              // try to extract the different lti parameter
-              if ($route.current.params.ltiSessionId)
-                result.push($route.current.params.ltiSessionId);
-              if($route.current.params.ltiUserId)
-                result.push($route.current.params.ltiUserId);
-              if($route.current.params.ltiNonce)
-                result.push($route.current.params.ltiNonce);
-              // return the array
-              return result;
-            }
+            var fetchProject = function() {
+              var params = $route.current.params;
+              var hasAllLtiParams = (
+                params.ltiSessionId !== undefined && params.ltiSessionId !== '' &&
+                params.ltiUserId !== undefined && params.ltiUserId !== '' &&
+                params.ltiNonce !== undefined && params.ltiNonce !== ''
+              );
 
-            // get the lti parameters
-            var ltiParameters = getLtiParameter();
-            if(ltiParameters.length == 3) {
-              // we have 3 lti parameter, thus we append them as query parameters
-              return ProjectRes
-                .get(
-                  {
-                    projectId: $route.current.params.projectId,
-                    ltiSessionId: ltiParameters[0],
-                    ltiUserId: ltiParameters[1],
-                    ltiNonce: ltiParameters[2]
+              if (hasAllLtiParams) {
+                return ProjectRes
+                  .get({
+                    projectId: params.projectId,
+                    ltiSessionId: params.ltiSessionId,
+                    ltiUserId: params.ltiUserId,
+                    ltiNonce: params.ltiNonce
                   })
-                .$promise;
-            }
-            else {
-              // we don't have any lti parameters, thus we don't need to forward them as query parameters
-              return ProjectRes.get({projectId: $route.current.params.projectId}).$promise;
-            }
+                  .$promise;
+              }
+              return ProjectRes.get({projectId: params.projectId}).$promise;
+            };
+
+            return fetchProject().catch(function(err) {
+              var status = err ? err.status : undefined;
+              var isTransient = (status === 0 || status === -1 || status >= 500);
+              if (!isTransient) {
+                return $q.reject(err);
+              }
+              return $timeout(function() {
+                return fetchProject();
+              }, 600);
+            });
           }]
         }
       })
@@ -358,7 +358,7 @@ app.run(['$rootScope', '$route', '$location', 'UserSrv',
    * Fetch errors that might occur when the routeProvider tries a 'resovle' before routing to a page.
    */
   $rootScope.$on('$routeChangeError', function(event, current, previous, rejection) {
-    if(rejection.status === 401)
+    if(rejection && rejection.status === 401)
       $location.path('/401').replace();
     else
       $location.path('/404').replace(); // we put the replace here because then the back-button works (not state is put on the history)

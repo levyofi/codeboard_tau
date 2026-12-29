@@ -37,8 +37,75 @@ class CoboJsonEncoder(json.JSONEncoder):
         return str(obj)
 
 
+def _short_repr(val, limit=250):
+    """Returns a bounded repr string without materializing massive collections or calling repr twice."""
+    try:
+        import itertools
+        if isinstance(val, (list, tuple, set)):
+            n = len(val)
+            if n > 25:
+                head = ', '.join(repr(x) for x in itertools.islice(val, 20))
+                if isinstance(val, list):
+                    s = f"[{head}, ... ({n} items)]"
+                elif isinstance(val, tuple):
+                    s = f"({head}, ... ({n} items))"
+                else:
+                    s = f"set([{head}, ... ({n} items)])"
+                return s if len(s) < limit else s[:limit - 3] + '...'
+        elif isinstance(val, dict):
+            n = len(val)
+            if n > 25:
+                head = ', '.join(f"{repr(k)}: {repr(v)}" for k, v in itertools.islice(val.items(), 15))
+                s = f"{{{head}, ... ({n} keys)}}"
+                return s if len(s) < limit else s[:limit - 3] + '...'
+    except Exception:
+        pass
+    r = repr(val)
+    return r if len(r) < limit else r[:limit - 3] + '...'
+
+
+def _summarize_groupby(val, type_name):
+    """Summarizes a pandas GroupBy without materializing .groups on large DataFrames (prevents OOM)."""
+    try:
+        grouper = getattr(val, 'grouper', None)
+        group_names = getattr(grouper, 'names', None)
+        if not group_names:
+            keys_attr = getattr(val, 'keys', None)
+            if keys_attr is not None:
+                group_names = keys_attr if isinstance(keys_attr, (list, tuple)) else [keys_attr]
+        obj = getattr(val, 'obj', None)
+        obj_len = len(obj) if obj is not None and hasattr(obj, '__len__') else 0
+
+        if obj_len <= 50000:
+            g_keys = list(val.groups.keys())
+            sample_keys = [str(k) for k in g_keys[:5]]
+            ellipsis = '...' if len(g_keys) > 5 else ''
+            return f"{type_name} ({len(g_keys)} groups: {', '.join(sample_keys)}{ellipsis})"
+
+        # Large DataFrame: never trigger .groups (which builds a huge dict of all row-index arrays)
+        grouper_dict = getattr(grouper, '__dict__', {}) if grouper is not None else {}
+        cached_dict = grouper_dict.get('_cache') or {}
+        res_index = grouper_dict.get('result_index')
+        if res_index is None and isinstance(cached_dict, dict):
+            res_index = cached_dict.get('result_index')
+
+        if res_index is not None:
+            n_groups = len(res_index)
+            sample_keys = [str(k) for k in list(res_index[:5])]
+            ellipsis = '...' if n_groups > 5 else ''
+            return f"{type_name} ({n_groups} groups: {', '.join(sample_keys)}{ellipsis})"
+
+        by_str = ', '.join(str(k) for k in group_names if k is not None) if group_names else ''
+        if by_str:
+            return f"{type_name} (grouped by {by_str}; {obj_len:,} rows)"
+        return f"{type_name} ({obj_len:,} rows)"
+    except Exception:
+        return f"{type_name} (GroupBy object)"
+
+
 def inspect_variable(name, val):
     try:
+        import itertools
         type_name = type(val).__name__
         mod_name = getattr(type(val), '__module__', '')
         
@@ -46,7 +113,7 @@ def inspect_variable(name, val):
             'name': name,
             'type': type_name,
             'module': mod_name,
-            'repr': repr(val) if len(repr(val)) < 250 else repr(val)[:247] + '...'
+            'repr': _short_repr(val, 250)
         }
 
         # 1. Primitives
@@ -59,7 +126,7 @@ def inspect_variable(name, val):
         if isinstance(val, str):
             info['category'] = 'primitive'
             info['value'] = val if len(val) <= 500 else val[:497] + '...'
-            info['summary'] = repr(val) if len(repr(val)) <= 100 else repr(val)[:97] + '...'
+            info['summary'] = info['repr'] if len(info['repr']) <= 100 else info['repr'][:97] + '...'
             info['length'] = len(val)
             return info
 
@@ -80,7 +147,7 @@ def inspect_variable(name, val):
                 )
                 info['html_table'] = html
             except Exception as e:
-                info['html_table'] = f'<pre>{repr(val)}</pre>'
+                info['html_table'] = f'<pre>{info["repr"]}</pre>'
             return info
 
         # 3. Pandas Series
@@ -102,13 +169,7 @@ def inspect_variable(name, val):
         # 3b. Pandas GroupBy
         if 'groupby' in mod_name or type_name in ('DataFrameGroupBy', 'SeriesGroupBy'):
             info['category'] = 'groupby'
-            try:
-                g_keys = list(val.groups.keys())
-                sample_keys = [str(k) for k in g_keys[:5]]
-                ellipsis = '...' if len(g_keys) > 5 else ''
-                info['summary'] = f"{type_name} ({len(g_keys)} groups: {', '.join(sample_keys)}{ellipsis})"
-            except Exception:
-                info['summary'] = f"{type_name} (GroupBy object)"
+            info['summary'] = _summarize_groupby(val, type_name)
             return info
 
         # 4. NumPy ndarray
@@ -126,13 +187,12 @@ def inspect_variable(name, val):
             info['length'] = len(val)
             info['summary'] = f"{type_name} ({len(val)} items)"
             items_preview = []
-            val_list = list(val)
-            for idx, item in enumerate(val_list[:50]):
-                item_rep = repr(item)
+            for idx, item in enumerate(itertools.islice(val, 50)):
+                item_rep = _short_repr(item, 120)
                 items_preview.append({
                     'index': idx,
                     'type': type(item).__name__,
-                    'repr': item_rep if len(item_rep) < 120 else item_rep[:117] + '...'
+                    'repr': item_rep
                 })
             info['items'] = items_preview
             return info
@@ -143,14 +203,14 @@ def inspect_variable(name, val):
             info['length'] = len(val)
             info['summary'] = f"dict ({len(val)} keys)"
             entries = []
-            for k, v in list(val.items())[:50]:
+            for k, v in itertools.islice(val.items(), 50):
                 k_str = str(k)
-                v_rep = repr(v)
+                v_rep = _short_repr(v, 120)
                 entries.append({
                     'key': k_str,
                     'key_repr': repr(k),
                     'val_type': type(v).__name__,
-                    'val_repr': v_rep if len(v_rep) < 120 else v_rep[:117] + '...',
+                    'val_repr': v_rep,
                     'val_length': len(v) if hasattr(v, '__len__') else None
                 })
             info['entries'] = entries
@@ -164,7 +224,7 @@ def inspect_variable(name, val):
 
         # Default object
         info['category'] = 'object'
-        info['summary'] = repr(val)[:120]
+        info['summary'] = info['repr'][:120]
         return info
 
     except Exception as ex:
@@ -360,6 +420,15 @@ def setup_cobo_environment(script_dir, project_dir):
     import builtins
     orig_open = builtins.open
 
+    def _strip_root_prefix(p):
+        if p.startswith('./Root/'):
+            return p[7:]
+        if p.startswith('Root/'):
+            return p[5:]
+        if p.startswith('./'):
+            return p[2:]
+        return p
+
     def cobo_open(file, *args, **kwargs):
         mode = args[0] if args else kwargs.get('mode', 'r')
         file_str = str(file) if (isinstance(file, str) or hasattr(file, '__fspath__')) else None
@@ -370,30 +439,28 @@ def setup_cobo_environment(script_dir, project_dir):
                     return orig_open(file, *args, **kwargs)
                 except OSError as e:
                     if getattr(e, 'errno', None) == 30:  # Read-only file system
-                        clean_rel = file_str.replace('./Root/', '').replace('Root/', '').lstrip('/')
+                        clean_rel = _strip_root_prefix(file_str).lstrip('/')
                         tmp_target = os.path.join('/tmp', 'cobo_out', clean_rel)
                         os.makedirs(os.path.dirname(tmp_target), exist_ok=True)
                         return orig_open(tmp_target, *args, **kwargs)
                     raise
 
-            # 2. Handle read modes: flexible candidate path resolution
-            clean_name = os.path.basename(file_str)
-            clean_rel = file_str.replace('./Root/', '').replace('Root/', '').lstrip('/')
-            candidates = [
-                file_str,
-                os.path.join(project_dir, file_str),
-                os.path.join(project_dir, 'Root', clean_rel),
-                os.path.join(script_dir, clean_rel),
-                os.path.join(script_dir, clean_name),
-                os.path.join('/tmp', 'cobo_out', clean_rel),
-                os.path.join('/tmp', 'cobo_out', clean_name),
-            ]
-            for cand in candidates:
-                if os.path.exists(cand):
-                    try:
-                        return orig_open(cand, *args, **kwargs)
-                    except Exception:
-                        pass
+            # 2. Handle read modes: resolve relative project paths and /tmp/cobo_out without basename fallback
+            if not os.path.isabs(file_str):
+                clean_rel = _strip_root_prefix(file_str).lstrip('/')
+                candidates = [
+                    file_str,
+                    os.path.join(project_dir, file_str),
+                    os.path.join(project_dir, 'Root', clean_rel),
+                    os.path.join(script_dir, clean_rel),
+                    os.path.join('/tmp', 'cobo_out', clean_rel),
+                ]
+                for cand in candidates:
+                    if os.path.exists(cand):
+                        try:
+                            return orig_open(cand, *args, **kwargs)
+                        except Exception:
+                            pass
 
         return orig_open(file, *args, **kwargs)
 

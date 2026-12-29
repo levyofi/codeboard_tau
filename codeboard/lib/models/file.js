@@ -14,7 +14,7 @@ module.exports = function(sequelize, DataTypes) {
       uniqueId: DataTypes.INTEGER,
       parentUId: DataTypes.INTEGER,
       isFolder: DataTypes.BOOLEAN,
-      content: {type: 'MEDIUMTEXT'},
+      content: {type: 'LONGTEXT'},
       isHidden: {type: DataTypes.BOOLEAN, defaultValue: false}
     },
     {

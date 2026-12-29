@@ -10,6 +10,8 @@
 *
 */
 
+require('../patches/mysqlLongPacketPatch');
+
 var fs = require('fs'),
   path = require('path'),
   Sequelize = require('sequelize'),
